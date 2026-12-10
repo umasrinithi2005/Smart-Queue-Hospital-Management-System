@@ -1,0 +1,614 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import Navbar from '../components/Navbar';
+import api from '../services/api';
+import socket from '../services/socket';
+
+const STATUS_BADGE_MAP = {
+  Waiting: {
+    classes: 'bg-warning-container text-on-warning-container',
+    icon: 'schedule',
+  },
+  'In Progress': {
+    classes: 'bg-primary-container text-on-primary-container',
+    icon: 'stethoscope',
+  },
+  Completed: {
+    classes: 'bg-success-container text-on-success-container',
+    icon: 'check_circle',
+  },
+  Cancelled: {
+    classes: 'bg-error-container text-on-error-container',
+    icon: 'cancel',
+  },
+};
+
+function StatusBadge({ status }) {
+  const config = STATUS_BADGE_MAP[status] || STATUS_BADGE_MAP.Waiting;
+  return (
+    <span
+      role="status"
+      className={`self-start sm:self-center inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full font-label text-label-md shrink-0 ${config.classes}`}
+    >
+      <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
+        {config.icon}
+      </span>
+      <span>{status}</span>
+    </span>
+  );
+}
+
+/**
+ * Patient Tokens page styled to match the SmartQueue Stitch design.
+ * Displays the active token, live queue progress via GET /api/queue/:doctorId + Socket.IO,
+ * a "Your turn is near" banner, cancel confirmation modal, and previous tokens list.
+ */
+export default function PatientTokensPage() {
+  const [tokens, setTokens] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [queueData, setQueueData] = useState(null);
+  const [queueLoading, setQueueLoading] = useState(false);
+  const [queueError, setQueueError] = useState('');
+
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
+
+  const fetchMyTokens = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
+    try {
+      const { data } = await api.get('/tokens/my');
+      setTokens(data.tokens || []);
+    } catch (err) {
+      if (!silent) {
+        setError(err.response?.data?.message || 'Unable to load your tokens. Please try again.');
+      }
+    } finally {
+      if (!silent) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadInitialTokens = async () => {
+      try {
+        const { data } = await api.get('/tokens/my');
+        if (!active) return;
+        setTokens(data.tokens || []);
+        setError('');
+      } catch (err) {
+        if (!active) return;
+        setError(err.response?.data?.message || 'Unable to load your tokens. Please try again.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    loadInitialTokens();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Prioritize an active 'In Progress' or 'Waiting' token
+  const activeToken = useMemo(() => {
+    return (
+      tokens.find((t) => t.status === 'In Progress') ||
+      tokens.find((t) => t.status === 'Waiting') ||
+      null
+    );
+  }, [tokens]);
+
+  const previousTokens = useMemo(() => {
+    if (!activeToken) return tokens;
+    return tokens.filter((t) => t._id !== activeToken._id);
+  }, [tokens, activeToken]);
+
+  const activeDoctorId = activeToken?.doctor?._id || activeToken?.doctor || null;
+  const activeDate = activeToken?.date || null;
+
+  // Fetch initial live queue summary and subscribe to Socket.IO room for real-time updates
+  useEffect(() => {
+    if (!activeDoctorId) {
+      return undefined;
+    }
+
+    let isMounted = true;
+
+    const loadQueue = async () => {
+      try {
+        const { data } = await api.get(`/queue/${activeDoctorId}`, {
+          params: activeDate ? { date: activeDate } : undefined,
+        });
+        if (isMounted) {
+          setQueueData(data);
+          setQueueError('');
+        }
+      } catch (err) {
+        const msg = err.response?.data?.message || 'Unable to load live queue status.';
+        console.error('Supabase queue fetch error:', msg, err);
+        if (isMounted) {
+          setQueueError(msg);
+        }
+      } finally {
+        if (isMounted) setQueueLoading(false);
+      }
+    };
+
+    loadQueue();
+
+    // Connect Socket.IO and join the doctor's queue room
+    const handleConnect = () => {
+      socket.emit('queue:join', activeDoctorId);
+    };
+
+    const handleQueueUpdate = (payload) => {
+      if (!isMounted) return;
+      if (String(payload?.doctorId) === String(activeDoctorId)) {
+        setQueueData(payload);
+        // Silently refresh patient's token status (e.g., Waiting -> In Progress / Completed)
+        fetchMyTokens({ silent: true });
+      }
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('queue:update', handleQueueUpdate);
+
+    if (!socket.connected) {
+      socket.connect();
+    } else {
+      socket.emit('queue:join', activeDoctorId);
+    }
+
+    return () => {
+      isMounted = false;
+      socket.off('connect', handleConnect);
+      socket.off('queue:update', handleQueueUpdate);
+      if (socket.connected) {
+        socket.emit('queue:leave', activeDoctorId);
+      }
+    };
+  }, [activeDoctorId, activeDate, fetchMyTokens]);
+
+  // Calculate patients ahead of the active token
+  const patientsBeforeMe = useMemo(() => {
+    if (!activeToken) return 0;
+    if (activeToken.status === 'In Progress') return 0;
+
+    if (Array.isArray(queueData?.waitingTokenNumbers)) {
+      const waitingAhead = queueData.waitingTokenNumbers.filter(
+        (num) => num < activeToken.tokenNumber
+      ).length;
+      const servingAhead =
+        queueData.nowServing && queueData.nowServing.tokenNumber < activeToken.tokenNumber
+          ? 1
+          : 0;
+      return waitingAhead + servingAhead;
+    }
+
+    if (queueData?.nowServing?.tokenNumber) {
+      return Math.max(0, activeToken.tokenNumber - queueData.nowServing.tokenNumber);
+    }
+
+    return Math.max(0, activeToken.tokenNumber - 1);
+  }, [activeToken, queueData]);
+
+  // Queue progress bar percentage
+  const { currentProgressStep, progressTotal, progressPercent } = useMemo(() => {
+    if (!activeToken) {
+      return { currentProgressStep: 0, progressTotal: 0, progressPercent: 0 };
+    }
+    const target = activeToken.tokenNumber;
+    const nowNum = queueData?.nowServing?.tokenNumber;
+    const completed = queueData?.completedCount || 0;
+    const step =
+      activeToken.status === 'In Progress'
+        ? target
+        : nowNum
+          ? Math.min(nowNum, target)
+          : Math.min(completed, target);
+    const percent = target > 0 ? Math.min(100, Math.round((step / target) * 100)) : 0;
+
+    return {
+      currentProgressStep: step,
+      progressTotal: target,
+      progressPercent: percent,
+    };
+  }, [activeToken, queueData]);
+
+  const showTurnNearBanner =
+    Boolean(activeToken) &&
+    (activeToken.status === 'In Progress' ||
+      (activeToken.status === 'Waiting' && patientsBeforeMe <= 2));
+
+  const handleConfirmCancel = async () => {
+    if (!activeToken) return;
+    setCancelling(true);
+    setActionError('');
+    setActionSuccess('');
+
+    try {
+      await api.patch(`/tokens/${activeToken._id}/cancel`);
+      setShowCancelModal(false);
+      setActionSuccess(`Token #${activeToken.tokenNumber} has been cancelled.`);
+      await fetchMyTokens({ silent: true });
+    } catch (err) {
+      setActionError(err.response?.data?.message || 'Unable to cancel token. Please try again.');
+      setShowCancelModal(false);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+      <Navbar />
+
+      <main className="flex-1 w-full max-w-5xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg md:py-gutter-xl flex flex-col gap-gutter-xl">
+        {/* Page Header */}
+        <section className="flex flex-col gap-gutter-xs">
+          <h1 className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance">
+            My Tokens
+          </h1>
+          <p className="font-body text-body-lg text-on-surface-variant text-pretty">
+            Track your active hospital queue position and review previous consultations.
+          </p>
+        </section>
+
+        {/* Action Feedback Banners */}
+        {actionError && (
+          <div
+            role="alert"
+            className="p-gutter-md rounded bg-error-container text-on-error-container border border-error/30 flex items-center gap-gutter-sm"
+          >
+            <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+              error
+            </span>
+            <p className="font-label text-label-lg">{actionError}</p>
+          </div>
+        )}
+
+        {actionSuccess && (
+          <div
+            role="status"
+            className="p-gutter-md rounded bg-success-container text-on-success-container border border-outline-variant flex items-center gap-gutter-sm"
+          >
+            <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+              check_circle
+            </span>
+            <p className="font-label text-label-lg">{actionSuccess}</p>
+          </div>
+        )}
+
+        {/* Loading State */}
+        {loading && (
+          <div
+            role="status"
+            aria-label="Loading tokens"
+            className="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-xl shadow-sm animate-pulse flex flex-col gap-gutter-lg"
+          >
+            <div className="h-10 w-64 rounded bg-surface-container" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
+              <div className="h-16 rounded bg-surface-container-low" />
+              <div className="h-16 rounded bg-surface-container-low" />
+              <div className="h-16 rounded bg-surface-container-low" />
+            </div>
+            <div className="h-24 rounded bg-surface-container-low" />
+          </div>
+        )}
+
+        {/* Error State */}
+        {!loading && error && (
+          <div
+            role="alert"
+            className="rounded border border-error/30 bg-error-container p-gutter-lg text-on-error-container flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+          >
+            <div className="flex items-center gap-gutter-sm">
+              <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+                error
+              </span>
+              <p className="font-label text-label-lg">{error}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchMyTokens()}
+              className="min-h-[44px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-md hover:bg-surface-container-low transition-colors duration-state-change ease-state-change"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Active Token Section */}
+        {!loading && !error && (
+          <>
+            {activeToken ? (
+              <article className="w-full bg-surface-container-lowest border-2 border-primary rounded p-gutter-lg md:p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
+                <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-gutter-md">
+                  <div className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-on-surface-variant">
+                      Active Consultation Token
+                    </span>
+                    <h2 className="font-display text-display-lg-mobile md:text-display-lg text-primary tabular-nums">
+                      Your token number: {activeToken.tokenNumber}
+                    </h2>
+                  </div>
+
+                  <StatusBadge status={activeToken.status} />
+                </header>
+
+                {/* Doctor, Department, Date Details */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md p-gutter-md rounded bg-surface-container-low border border-outline-variant">
+                  <div className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-on-surface-variant">Doctor</span>
+                    <span className="font-title text-title-md text-on-surface">
+                      {activeToken.doctor?.name || '—'}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-on-surface-variant">
+                      Department
+                    </span>
+                    <span className="font-title text-title-md text-on-surface">
+                      {activeToken.department}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-on-surface-variant">Date</span>
+                    <span className="font-title text-title-md text-on-surface tabular-nums">
+                      {activeToken.date}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Live Queue Progress Section */}
+                <section
+                  aria-label="Live queue progress"
+                  className="flex flex-col gap-gutter-md border-t border-outline-variant pt-gutter-lg"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+                    <div className="flex items-center justify-between p-gutter-md rounded bg-surface-container-lowest border border-outline-variant">
+                      <span className="font-body text-body-lg text-on-surface-variant">
+                        Now serving:
+                      </span>
+                      <span className="font-headline text-headline-md text-primary tabular-nums">
+                        {queueLoading && !queueData
+                          ? '...'
+                          : queueData?.nowServing
+                            ? queueData.nowServing.tokenNumber
+                            : '—'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between p-gutter-md rounded bg-surface-container-lowest border border-outline-variant">
+                      <span className="font-body text-body-lg text-on-surface-variant">
+                        Patients before you:
+                      </span>
+                      <span className="font-headline text-headline-md text-on-surface tabular-nums">
+                        {queueLoading && !queueData ? '...' : patientsBeforeMe}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div className="flex flex-col gap-gutter-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-label-md text-on-surface-variant">
+                        Queue progress
+                      </span>
+                      <span className="font-label text-label-md text-primary tabular-nums">
+                        {currentProgressStep} of {progressTotal}
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={progressPercent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label="Queue progress"
+                      className="w-full h-4 rounded-full bg-surface-container overflow-hidden"
+                    >
+                      <div
+                        style={{ width: `${progressPercent}%` }}
+                        className="h-full rounded-full bg-primary transition-all duration-surface-enter"
+                      />
+                    </div>
+                  </div>
+                  {queueError && (
+                    <p role="alert" className="text-label-md text-error">
+                      {queueError}
+                    </p>
+                  )}
+                </section>
+
+                {/* Alert Banner when 2 or fewer patients are ahead */}
+                {showTurnNearBanner && (
+                  <div
+                    id="turn-near-banner"
+                    role="status"
+                    className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-outline-variant flex items-center gap-gutter-sm"
+                  >
+                    <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+                      notifications_active
+                    </span>
+                    <p className="font-label text-label-lg">
+                      {activeToken.status === 'In Progress'
+                        ? 'Your turn is near — you are currently being served!'
+                        : 'Your turn is near. Please be ready.'}
+                    </p>
+                  </div>
+                )}
+
+                {/* Cancel Token Action */}
+                <footer className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-gutter-md pt-gutter-xs">
+                  <p className="font-body text-body-md text-on-surface-variant">
+                    {activeToken.doctor?.availableTimings
+                      ? `Clinic Timings: ${activeToken.doctor.availableTimings}`
+                      : 'Please remain available in the waiting area.'}
+                  </p>
+
+                  {activeToken.status === 'Waiting' && (
+                    <button
+                      id="btn-cancel-token"
+                      type="button"
+                      onClick={() => setShowCancelModal(true)}
+                      className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
+                    >
+                      <span className="material-symbols-outlined" aria-hidden="true">
+                        cancel
+                      </span>
+                      <span>Cancel token</span>
+                    </button>
+                  )}
+                </footer>
+              </article>
+            ) : (
+              <div className="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-xl shadow-sm text-center flex flex-col items-center gap-gutter-md">
+                <span
+                  className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-surface-container-low text-outline"
+                  aria-hidden="true"
+                >
+                  <span className="material-symbols-outlined text-3xl">confirmation_number</span>
+                </span>
+                <div className="flex flex-col gap-gutter-xs">
+                  <h2 className="font-headline text-headline-md text-on-surface">
+                    {tokens.length === 0 ? 'No tokens yet' : 'No active token'}
+                  </h2>
+                  <p className="font-body text-body-md text-on-surface-variant">
+                    {tokens.length === 0
+                      ? 'Book a consultation token from the Home page to track your queue here.'
+                      : 'You do not have an active consultation token right now.'}
+                  </p>
+                </div>
+                <Link
+                  to="/"
+                  className="inline-flex items-center justify-center px-gutter-xl py-gutter-md min-h-[48px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover transition-colors duration-state-change ease-state-change"
+                >
+                  Book a Token
+                </Link>
+              </div>
+            )}
+
+            {/* Previous Tokens List */}
+            <section aria-labelledby="previous-tokens-heading" className="flex flex-col gap-gutter-md">
+              <h2 id="previous-tokens-heading" className="font-headline text-headline-md text-on-surface">
+                Previous Tokens
+              </h2>
+
+              {previousTokens.length === 0 ? (
+                <div className="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg text-center">
+                  <p className="font-body text-body-md text-on-surface-variant">
+                    No previous tokens found.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-gutter-md">
+                  {previousTokens.map((token) => {
+                    const formattedNumber = `#${String(token.tokenNumber).padStart(2, '0')}`;
+                    const isInProgress = token.status === 'In Progress';
+                    return (
+                      <article
+                        key={token._id}
+                        className="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                      >
+                        <div className="flex items-center gap-gutter-md">
+                          <span
+                            className={`inline-flex items-center justify-center w-14 h-14 rounded font-headline text-title-lg tabular-nums shrink-0 ${
+                              isInProgress
+                                ? 'bg-primary-container text-on-primary-container'
+                                : 'bg-surface-container-low text-on-surface'
+                            }`}
+                          >
+                            {formattedNumber}
+                          </span>
+                          <div className="flex flex-col gap-gutter-xs">
+                            <h3 className="font-title text-title-md text-on-surface">
+                              {token.doctor?.name || '—'}
+                            </h3>
+                            <p className="font-body text-body-md text-on-surface-variant tabular-nums">
+                              {token.department} • {token.date}
+                            </p>
+                          </div>
+                        </div>
+
+                        <StatusBadge status={token.status} />
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+
+      {/* Cancel Confirmation Dialog */}
+      {showCancelModal && activeToken && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/50 px-gutter-md"
+        >
+          <div className="w-full max-w-md rounded bg-surface-container-lowest border border-outline-variant p-gutter-lg md:p-gutter-xl shadow-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center gap-gutter-sm text-error">
+              <span className="material-symbols-outlined" aria-hidden="true">
+                warning
+              </span>
+              <h2 id="cancel-dialog-title" className="font-title text-title-lg text-on-surface">
+                Cancel Token #{activeToken.tokenNumber}?
+              </h2>
+            </div>
+
+            <p className="font-body text-body-md text-on-surface-variant">
+              Are you sure you want to cancel your consultation token with{' '}
+              <strong className="font-semibold text-on-surface">
+                {activeToken.doctor?.name || 'your doctor'}
+              </strong>{' '}
+              for {activeToken.date}? This action cannot be undone.
+            </p>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-gutter-sm pt-gutter-sm">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setShowCancelModal(false)}
+                className="min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low font-label text-label-lg transition-colors duration-state-change ease-state-change"
+              >
+                Keep Token
+              </button>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={handleConfirmCancel}
+                className="min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-error text-on-error hover:opacity-90 font-label text-label-lg transition-colors duration-state-change ease-state-change disabled:opacity-60"
+              >
+                {cancelling ? 'Cancelling...' : 'Yes, Cancel Token'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Footer */}
+      <footer className="border-t border-outline-variant bg-surface-container-lowest mt-gutter-xl">
+        <div className="max-w-7xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md">
+          <p className="font-body text-body-md text-on-surface-variant">
+            Need assistance? Visit the Main Reception Desk.
+          </p>
+          <span className="font-label text-label-md text-on-surface-variant">
+            SmartQueue Hospital System
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}

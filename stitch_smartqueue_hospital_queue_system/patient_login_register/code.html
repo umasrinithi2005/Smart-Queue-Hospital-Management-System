@@ -1,0 +1,258 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartQueue — Patient Login &amp; Register</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F766E',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#005C55',
+        'primary-container': '#C5E6E1',
+        'on-primary-container': '#00201D',
+        'secondary': '#466460',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E2E8F0',
+        'on-secondary-container': '#1E293B',
+        'background': '#F8FAFC',
+        'on-background': '#0F172A',
+        'surface': '#F8FAFC',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#F1F5F9',
+        'surface-container': '#E2E8F0',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'outline': '#64748B',
+        'outline-variant': '#CBD5E1',
+        'success': '#006C4A',
+        'on-success': '#FFFFFF',
+        'success-container': '#85F8C4',
+        'on-success-container': '#002114',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDCC3',
+        'on-warning-container': '#2F1500',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFDAD6',
+        'on-error-container': '#93000A',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-1px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col items-center justify-center bg-surface text-on-surface px-gutter-md py-gutter-xl" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <main class="w-full max-w-md flex flex-col items-center gap-gutter-lg">
+
+      <!-- Brand Header & Tagline -->
+      <header class="flex flex-col items-center text-center gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="inline-flex items-center justify-center w-12 h-12 rounded bg-primary text-on-primary">
+            <span class="material-symbols-outlined" aria-hidden="true">local_hospital</span>
+          </span>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">SmartQueue</span>
+        </div>
+        <p class="font-body text-body-lg text-on-surface-variant text-pretty" data-design-text-token="body-lg">
+          Book your hospital token online
+        </p>
+      </header>
+
+      <!-- Centered Auth Card -->
+      <!-- COMPONENT: card-elevated -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg md:p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
+        <!-- Two Tabs: Login & Register -->
+        <div role="tablist" aria-label="Account access" class="grid grid-cols-2 gap-gutter-sm p-gutter-xs rounded bg-surface-container-low border border-outline-variant">
+          <button id="tab-login" role="tab" aria-selected="true" aria-controls="panel-login" type="button" class="min-h-[48px] px-gutter-md py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span data-design-text-token="label-lg">Login</span>
+          </button>
+          <button id="tab-register" role="tab" aria-selected="false" aria-controls="panel-register" type="button" class="min-h-[48px] px-gutter-md py-gutter-sm rounded bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <span data-design-text-token="label-lg">Register</span>
+          </button>
+        </div>
+
+        <!-- Login Panel -->
+        <form id="panel-login" role="tabpanel" aria-labelledby="tab-login" class="flex flex-col gap-gutter-lg">
+          <!-- COMPONENT: input-field-icon -->
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex flex-col gap-gutter-sm w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Phone number or email</span>
+            <div class="relative flex items-center">
+              <span aria-hidden="true" class="material-symbols-outlined absolute left-gutter-md text-outline pointer-events-none">person</span>
+              <input type="text" placeholder="e.g. (555) 014-8820 or patient@email.com" autocomplete="username" class="w-full min-h-[52px] pl-12 pr-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+            </div>
+          </label>
+
+          <!-- COMPONENT: input-field-text -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="password" class="flex flex-col gap-gutter-sm w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Password</span>
+            <div class="relative flex items-center">
+              <input id="login-password" type="password" placeholder="Enter your password" autocomplete="current-password" class="w-full min-h-[52px] pl-gutter-md pr-12 py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+              <button type="button" data-toggle-password="login-password" aria-label="Show password" class="absolute right-gutter-sm inline-flex items-center justify-center w-10 h-10 rounded text-outline hover:text-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+              </button>
+            </div>
+          </label>
+
+          <!-- COMPONENT: button-primary -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="submit" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[56px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Login</span>
+          </button>
+        </form>
+
+        <!-- Register Panel -->
+        <form id="panel-register" role="tabpanel" aria-labelledby="tab-register" class="hidden flex flex-col gap-gutter-md">
+          <!-- COMPONENT: input-field-text -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Full name</span>
+            <input type="text" placeholder="[Patient Name]" autocomplete="name" class="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+          </label>
+
+          <!-- COMPONENT: input-field-text -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="tel" class="flex flex-col gap-gutter-xs w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Phone number</span>
+            <input type="tel" inputmode="tel" placeholder="(555) 014-8820" autocomplete="tel" class="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+          </label>
+
+          <!-- COMPONENT: input-field-text -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="email" class="flex flex-col gap-gutter-xs w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Email</span>
+            <input type="email" inputmode="email" placeholder="patient@email.com" autocomplete="email" class="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+          </label>
+
+          <!-- COMPONENT: input-field-text -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="password" class="flex flex-col gap-gutter-xs w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Password</span>
+            <input type="password" placeholder="Create a password" autocomplete="new-password" class="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+          </label>
+
+          <!-- COMPONENT: input-field-text -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="password" class="flex flex-col gap-gutter-xs w-full">
+            <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">Confirm password</span>
+            <input type="password" placeholder="Re-enter your password" autocomplete="new-password" class="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-lg text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change">
+          </label>
+
+          <!-- COMPONENT: button-primary -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="submit" class="w-full mt-gutter-xs inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[56px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Create account</span>
+          </button>
+        </form>
+
+        <!-- Doctor Portal Link -->
+        <footer class="border-t border-outline-variant pt-gutter-md text-center">
+          <a href="#doctor-login" class="inline-flex items-center justify-center gap-gutter-xs font-label text-label-lg text-primary hover:text-primary-hover underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded">
+            <span data-design-text-token="label-lg">Are you a doctor? Login here</span>
+          </a>
+        </footer>
+      </article>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const tabLogin = document.getElementById('tab-login');
+      const tabRegister = document.getElementById('tab-register');
+      const panelLogin = document.getElementById('panel-login');
+      const panelRegister = document.getElementById('panel-register');
+
+      const activeTabClasses = 'min-h-[48px] px-gutter-md py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+      const inactiveTabClasses = 'min-h-[48px] px-gutter-md py-gutter-sm rounded bg-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+
+      function selectTab(mode) {
+        if (!tabLogin || !tabRegister || !panelLogin || !panelRegister) return;
+        const isLogin = mode === 'login';
+        tabLogin.setAttribute('aria-selected', String(isLogin));
+        tabRegister.setAttribute('aria-selected', String(!isLogin));
+        tabLogin.className = isLogin ? activeTabClasses : inactiveTabClasses;
+        tabRegister.className = !isLogin ? activeTabClasses : inactiveTabClasses;
+        panelLogin.classList.toggle('hidden', !isLogin);
+        panelRegister.classList.toggle('hidden', isLogin);
+      }
+
+      if (tabLogin) tabLogin.addEventListener('click', () => selectTab('login'));
+      if (tabRegister) tabRegister.addEventListener('click', () => selectTab('register'));
+
+      document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.getAttribute('data-toggle-password');
+          const input = targetId ? document.getElementById(targetId) : null;
+          if (!input) return;
+          const isPassword = input.type === 'password';
+          input.type = isPassword ? 'text' : 'password';
+          btn.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
+          const icon = btn.querySelector('.material-symbols-outlined');
+          if (icon) icon.textContent = isPassword ? 'visibility_off' : 'visibility';
+        });
+      });
+
+      [panelLogin, panelRegister].forEach((form) => {
+        if (form) {
+          form.addEventListener('submit', (e) => e.preventDefault());
+        }
+      });
+    })();
+  </script>
+
+
+</body></html>

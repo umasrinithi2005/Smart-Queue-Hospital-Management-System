@@ -1,0 +1,35 @@
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+
+/**
+ * Role-based route guard.
+ * - Shows a loading indicator while checking an existing JWT session.
+ * - Redirects unauthenticated visitors to `redirectTo` (default: /login).
+ * - Redirects authenticated users whose role is not in `allowedRoles`.
+ */
+export default function ProtectedRoute({ allowedRoles = [], redirectTo = '/login', children }) {
+  const { user, isAuthenticated, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface text-on-surface">
+        <div className="flex items-center gap-gutter-sm text-body-md text-on-surface-variant">
+          <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <span>Checking session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to={redirectTo} state={{ from: location }} replace />;
+  }
+
+  if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+    const fallback = user.role === 'doctor' ? '/doctor/appointments' : '/';
+    return <Navigate to={fallback} replace />;
+  }
+
+  return children || <Outlet />;
+}

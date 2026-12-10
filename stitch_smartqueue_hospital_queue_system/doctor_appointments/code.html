@@ -1,0 +1,400 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartQueue — Doctor Appointments</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F766E',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#005C55',
+        'primary-container': '#C5E6E1',
+        'on-primary-container': '#00201D',
+        'secondary': '#466460',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E2E8F0',
+        'on-secondary-container': '#1E293B',
+        'background': '#F8FAFC',
+        'on-background': '#0F172A',
+        'surface': '#F8FAFC',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#F1F5F9',
+        'surface-container': '#E2E8F0',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'outline': '#64748B',
+        'outline-variant': '#CBD5E1',
+        'success': '#006C4A',
+        'on-success': '#FFFFFF',
+        'success-container': '#85F8C4',
+        'on-success-container': '#002114',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDCC3',
+        'on-warning-container': '#2F1500',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFDAD6',
+        'on-error-container': '#93000A',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-1px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col lg:flex-row bg-surface text-on-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Mobile Top Bar -->
+    <header class="lg:hidden sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant">
+      <div class="px-gutter-md h-16 flex items-center justify-between gap-gutter-md">
+        <a href="#top" class="flex items-center gap-gutter-sm">
+          <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-primary text-on-primary">
+            <span class="material-symbols-outlined" aria-hidden="true">local_hospital</span>
+          </span>
+          <span class="font-headline text-title-lg text-on-surface" data-design-text-token="title-lg">SmartQueue</span>
+        </a>
+        <button id="mobile-menu-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle sidebar menu" aria-expanded="false" aria-controls="mobile-sidebar-drawer" class="inline-flex items-center justify-center w-11 h-11 rounded bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low">
+          <span class="material-symbols-outlined" aria-hidden="true">menu</span>
+        </button>
+      </div>
+
+      <!-- Mobile Drawer -->
+      <nav id="mobile-sidebar-drawer" aria-label="Mobile doctor navigation" class="hidden border-t border-outline-variant bg-surface-container-lowest px-gutter-md py-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <a href="#top" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary-container text-on-primary-container font-label text-label-lg">
+            <span class="material-symbols-outlined" aria-hidden="true">event_note</span>
+            <span data-design-text-token="label-lg">Appointments</span>
+          </a>
+          <a href="#prescribe-reports" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low font-label text-label-lg">
+            <span class="material-symbols-outlined" aria-hidden="true">prescriptions</span>
+            <span data-design-text-token="label-lg">Prescribe Reports</span>
+          </a>
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low font-label text-label-lg">
+            <span class="material-symbols-outlined" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg">Profile</span>
+          </a>
+          <a href="#logout" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-error hover:bg-error-container hover:text-on-error-container font-label text-label-lg">
+            <span class="material-symbols-outlined" aria-hidden="true">logout</span>
+            <span data-design-text-token="label-lg">Logout</span>
+          </a>
+        </div>
+      </nav>
+    </header>
+
+    <!-- Desktop Sidebar -->
+    <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 min-h-[1024px] bg-surface-container-lowest border-r border-outline-variant p-gutter-lg justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <!-- SmartQueue Logo -->
+        <a href="#top" class="flex items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded">
+          <span class="inline-flex items-center justify-center w-10 h-10 rounded bg-primary text-on-primary">
+            <span class="material-symbols-outlined" aria-hidden="true">local_hospital</span>
+          </span>
+          <span class="font-headline text-title-lg text-on-surface tracking-tight" data-design-text-token="title-lg">SmartQueue</span>
+        </a>
+
+        <!-- Sidebar Navigation -->
+        <nav aria-label="Doctor navigation" class="flex flex-col gap-gutter-xs">
+          <a href="#top" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary-container text-on-primary-container font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined" aria-hidden="true">event_note</span>
+            <span data-design-text-token="label-lg">Appointments</span>
+          </a>
+          <a href="#prescribe-reports" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined" aria-hidden="true">prescriptions</span>
+            <span data-design-text-token="label-lg">Prescribe Reports</span>
+          </a>
+          <a href="#profile" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg">Profile</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Logout -->
+      <div class="pt-gutter-md border-t border-outline-variant">
+        <a href="#logout" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-error hover:bg-error-container hover:text-on-error-container font-label text-label-lg transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined" aria-hidden="true">logout</span>
+          <span data-design-text-token="label-lg">Logout</span>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main id="top" class="flex-1 w-full max-w-6xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg md:py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- Top Header -->
+      <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-gutter-sm">
+        <div class="flex flex-col gap-gutter-xs">
+          <h1 class="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance" data-design-text-token="headline-lg">
+            Today&#39;s queue for Dr. [Doctor Name]
+          </h1>
+          <p class="font-body text-body-lg text-on-surface-variant tabular-nums" data-design-text-token="body-lg">
+            General Medicine • [Date]
+          </p>
+        </div>
+      </header>
+
+      <!-- Highlighted Current Patient + Waiting Count Cards -->
+      <section aria-label="Queue controls" class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+
+        <!-- Current Patient Card -->
+        <!-- COMPONENT: card-action -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="lg:col-span-8 h-full bg-surface-container-lowest border-2 border-primary rounded p-gutter-lg md:p-gutter-xl shadow-sm flex flex-col justify-between gap-gutter-lg">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-md text-on-surface-variant uppercase tracking-wider" data-design-text-token="label-md">
+                Active Consultation
+              </span>
+              <h2 id="current-token-heading" class="font-headline text-headline-lg-mobile md:text-headline-lg text-primary tabular-nums" data-design-text-token="headline-lg">
+                Current patient: Token 8
+              </h2>
+              <p id="current-patient-name" class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">
+                [Patient Name] • 10:15 AM
+              </p>
+            </div>
+
+            <!-- COMPONENT: badge-primary -->
+            <span data-component-id="badge-primary" data-component-type="badge" data-component-variant="status" role="status" class="self-start inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-md shrink-0">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">stethoscope</span>
+              <span data-design-text-token="label-md">In Progress</span>
+            </span>
+          </div>
+
+          <footer class="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-md pt-gutter-sm border-t border-outline-variant">
+            <!-- COMPONENT: button-primary -->
+            <button id="btn-call-next" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined" aria-hidden="true">campaign</span>
+              <span data-design-text-token="label-lg">Call next</span>
+            </button>
+
+            <!-- COMPONENT: button-secondary -->
+            <button id="btn-mark-completed" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-lg hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-lg">Mark completed</span>
+            </button>
+          </footer>
+        </article>
+
+        <!-- Waiting Patients Count Card -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="lg:col-span-4 h-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg md:p-gutter-xl shadow-sm flex flex-col justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">
+              Waiting patients
+            </span>
+            <p id="waiting-count" class="font-display text-display-lg-mobile md:text-display-lg text-on-surface tabular-nums" data-design-text-token="display-lg">
+              4
+            </p>
+          </div>
+
+          <div class="p-gutter-md rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-gutter-sm">
+            <span id="next-token-label" class="font-title text-title-md text-primary tabular-nums" data-design-text-token="title-md">
+              Next: Token 9
+            </span>
+            <span class="material-symbols-outlined text-primary" aria-hidden="true">arrow_forward</span>
+          </div>
+        </article>
+
+      </section>
+
+      <!-- Today's Patients Table -->
+      <section aria-labelledby="patients-table-heading" class="flex flex-col gap-gutter-md">
+        <h2 id="patients-table-heading" class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">
+          Today&#39;s Patients
+        </h2>
+
+        <div class="bg-surface-container-lowest border border-outline-variant rounded shadow-sm overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-outline-variant bg-surface-container-low">
+                <th scope="col" class="px-gutter-lg py-gutter-md font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Token</th>
+                <th scope="col" class="px-gutter-lg py-gutter-md font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Patient Name</th>
+                <th scope="col" class="px-gutter-lg py-gutter-md font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Time</th>
+                <th scope="col" class="px-gutter-lg py-gutter-md font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Status</th>
+              </tr>
+            </thead>
+            <tbody id="patients-tbody" class="divide-y divide-outline-variant">
+              <tr>
+                <td class="px-gutter-lg py-gutter-md font-title text-title-md text-on-surface tabular-nums" data-design-text-token="title-md">Token 7</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-lg text-on-surface" data-design-text-token="body-lg">[Patient Name]</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">09:45 AM</td>
+                <td class="px-gutter-lg py-gutter-md">
+                  <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md" data-design-text-token="label-md">Completed</span>
+                </td>
+              </tr>
+              <tr data-token="8" class="bg-surface-container-low">
+                <td class="px-gutter-lg py-gutter-md font-title text-title-md text-primary tabular-nums" data-design-text-token="title-md">Token 8</td>
+                <td class="px-gutter-lg py-gutter-md font-label text-label-lg text-on-surface" data-design-text-token="label-lg">[Patient Name]</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">10:15 AM</td>
+                <td class="px-gutter-lg py-gutter-md">
+                  <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-md" data-design-text-token="label-md">In Progress</span>
+                </td>
+              </tr>
+              <tr data-token="9">
+                <td class="px-gutter-lg py-gutter-md font-title text-title-md text-on-surface tabular-nums" data-design-text-token="title-md">Token 9</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-lg text-on-surface" data-design-text-token="body-lg">[Patient Name]</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">10:30 AM</td>
+                <td class="px-gutter-lg py-gutter-md">
+                  <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-md" data-design-text-token="label-md">Waiting</span>
+                </td>
+              </tr>
+              <tr data-token="10">
+                <td class="px-gutter-lg py-gutter-md font-title text-title-md text-on-surface tabular-nums" data-design-text-token="title-md">Token 10</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-lg text-on-surface" data-design-text-token="body-lg">[Patient Name]</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">10:45 AM</td>
+                <td class="px-gutter-lg py-gutter-md">
+                  <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-md" data-design-text-token="label-md">Waiting</span>
+                </td>
+              </tr>
+              <tr data-token="11">
+                <td class="px-gutter-lg py-gutter-md font-title text-title-md text-on-surface tabular-nums" data-design-text-token="title-md">Token 11</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-lg text-on-surface" data-design-text-token="body-lg">[Patient Name]</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">11:00 AM</td>
+                <td class="px-gutter-lg py-gutter-md">
+                  <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-md" data-design-text-token="label-md">Waiting</span>
+                </td>
+              </tr>
+              <tr data-token="12">
+                <td class="px-gutter-lg py-gutter-md font-title text-title-md text-on-surface tabular-nums" data-design-text-token="title-md">Token 12</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-lg text-on-surface" data-design-text-token="body-lg">[Patient Name]</td>
+                <td class="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">11:15 AM</td>
+                <td class="px-gutter-lg py-gutter-md">
+                  <span class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-md" data-design-text-token="label-md">Waiting</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const mobileBtn = document.getElementById('mobile-menu-btn');
+      const mobileDrawer = document.getElementById('mobile-sidebar-drawer');
+      if (mobileBtn && mobileDrawer) {
+        mobileBtn.addEventListener('click', () => {
+          const isHidden = mobileDrawer.classList.contains('hidden');
+          mobileDrawer.classList.toggle('hidden', !isHidden);
+          mobileBtn.setAttribute('aria-expanded', String(isHidden));
+        });
+      }
+
+      let currentToken = 8;
+      let waitingCount = 4;
+      const currentHeading = document.getElementById('current-token-heading');
+      const waitingEl = document.getElementById('waiting-count');
+      const nextLabel = document.getElementById('next-token-label');
+      const btnCallNext = document.getElementById('btn-call-next');
+      const btnCompleted = document.getElementById('btn-mark-completed');
+
+      function markRowStatus(tokenNum, label, badgeClass, rowBg) {
+        const row = document.querySelector('tr[data-token="' + tokenNum + '"]');
+        if (!row) return;
+        row.className = rowBg || '';
+        const badge = row.querySelector('span[data-design-text-token]');
+        if (badge) {
+          badge.className = badgeClass;
+          badge.textContent = label;
+        }
+      }
+
+      if (btnCompleted) {
+        btnCompleted.addEventListener('click', () => {
+          markRowStatus(
+            currentToken,
+            'Completed',
+            'inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md',
+            ''
+          );
+        });
+      }
+
+      if (btnCallNext) {
+        btnCallNext.addEventListener('click', () => {
+          if (waitingCount <= 0) return;
+          markRowStatus(
+            currentToken,
+            'Completed',
+            'inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md',
+            ''
+          );
+          currentToken += 1;
+          waitingCount -= 1;
+          markRowStatus(
+            currentToken,
+            'In Progress',
+            'inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-md',
+            'bg-surface-container-low'
+          );
+          if (currentHeading) currentHeading.textContent = 'Current patient: Token ' + currentToken;
+          if (waitingEl) waitingEl.textContent = String(waitingCount);
+          if (nextLabel) nextLabel.textContent = waitingCount > 0 ? 'Next: Token ' + (currentToken + 1) : 'Queue clear';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

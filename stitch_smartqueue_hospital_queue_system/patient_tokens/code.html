@@ -1,0 +1,380 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartQueue — My Tokens</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F766E',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#005C55',
+        'primary-container': '#C5E6E1',
+        'on-primary-container': '#00201D',
+        'secondary': '#466460',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#E2E8F0',
+        'on-secondary-container': '#1E293B',
+        'background': '#F8FAFC',
+        'on-background': '#0F172A',
+        'surface': '#F8FAFC',
+        'surface-container-lowest': '#FFFFFF',
+        'surface-container-low': '#F1F5F9',
+        'surface-container': '#E2E8F0',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'outline': '#64748B',
+        'outline-variant': '#CBD5E1',
+        'success': '#006C4A',
+        'on-success': '#FFFFFF',
+        'success-container': '#85F8C4',
+        'on-success-container': '#002114',
+        'warning': '#904D00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFDCC3',
+        'on-warning-container': '#2F1500',
+        'error': '#BA1A1A',
+        'on-error': '#FFFFFF',
+        'error-container': '#FFDAD6',
+        'on-error-container': '#93000A',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-1px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col bg-surface text-on-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Navigation Bar (shared shell) -->
+    <header class="sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant">
+      <div class="max-w-7xl mx-auto px-gutter-md md:px-page-margin h-20 flex items-center justify-between gap-gutter-md">
+        <!-- SmartQueue Logo -->
+        <a href="#top" class="flex items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded">
+          <span class="inline-flex items-center justify-center w-10 h-10 rounded bg-primary text-on-primary">
+            <span class="material-symbols-outlined" aria-hidden="true">local_hospital</span>
+          </span>
+          <span class="font-headline text-title-lg text-on-surface tracking-tight" data-design-text-token="title-lg">SmartQueue</span>
+        </a>
+
+        <!-- Desktop Menu -->
+        <nav aria-label="Primary navigation" class="hidden md:flex items-center gap-gutter-sm">
+          <a href="#home" class="px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Home</span>
+          </a>
+          <a href="#top" aria-current="page" class="px-gutter-md py-gutter-sm rounded bg-primary-container text-on-primary-container font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Tokens</span>
+          </a>
+          <a href="#reports" class="px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Reports</span>
+          </a>
+          <a href="#profile" class="px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Profile</span>
+          </a>
+        </nav>
+
+        <!-- Profile Icon & Mobile Toggle -->
+        <div class="flex items-center gap-gutter-sm">
+          <a href="#profile" aria-label="Patient profile" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container-low text-on-surface border border-outline-variant hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined" aria-hidden="true">account_circle</span>
+          </a>
+
+          <button id="mobile-menu-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobile-nav-drawer" class="inline-flex md:hidden items-center justify-center w-12 h-12 rounded bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined" aria-hidden="true">menu</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Menu Panel -->
+      <nav id="mobile-nav-drawer" aria-label="Mobile navigation" class="hidden md:hidden border-t border-outline-variant bg-surface-container-lowest px-gutter-md py-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <a href="#home" class="px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low font-label text-label-lg">
+            <span data-design-text-token="label-lg">Home</span>
+          </a>
+          <a href="#top" aria-current="page" class="px-gutter-md py-gutter-sm rounded bg-primary-container text-on-primary-container font-label text-label-lg">
+            <span data-design-text-token="label-lg">Tokens</span>
+          </a>
+          <a href="#reports" class="px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low font-label text-label-lg">
+            <span data-design-text-token="label-lg">Reports</span>
+          </a>
+          <a href="#profile" class="px-gutter-md py-gutter-sm rounded text-on-surface-variant hover:bg-surface-container-low font-label text-label-lg">
+            <span data-design-text-token="label-lg">Profile</span>
+          </a>
+        </div>
+      </nav>
+    </header>
+
+    <!-- Main Content -->
+    <main id="top" class="flex-1 w-full max-w-5xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg md:py-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- Page Header -->
+      <section class="flex flex-col gap-gutter-xs">
+        <h1 class="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance" data-design-text-token="headline-lg">
+          My Tokens
+        </h1>
+        <p class="font-body text-body-lg text-on-surface-variant text-pretty" data-design-text-token="body-lg">
+          Track your active hospital queue position and review previous consultations.
+        </p>
+      </section>
+
+      <!-- Large Highlighted Active Token Card -->
+      <!-- COMPONENT: card-action -->
+      <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="w-full bg-surface-container-lowest border-2 border-primary rounded p-gutter-lg md:p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
+        <header class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">
+              Active Consultation Token
+            </span>
+            <h2 class="font-display text-display-lg-mobile md:text-display-lg text-primary tabular-nums" data-design-text-token="display-lg">
+              Your token number: 12
+            </h2>
+          </div>
+
+          <!-- Status Badge (Waiting / In Progress / Completed / Cancelled) -->
+          <!-- COMPONENT: badge-warning -->
+          <span id="active-token-badge" data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="self-start inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-md shrink-0">
+            <span class="material-symbols-outlined text-label-lg" aria-hidden="true">schedule</span>
+            <span data-design-text-token="label-md">Waiting</span>
+          </span>
+        </header>
+
+        <!-- Doctor, Department, Date Details -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md p-gutter-md rounded bg-surface-container-low border border-outline-variant">
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Doctor</span>
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">[Doctor Name]</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Department</span>
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">General Medicine</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Date</span>
+            <span class="font-title text-title-md text-on-surface tabular-nums" data-design-text-token="title-md">[Date]</span>
+          </div>
+        </div>
+
+        <!-- Live Queue Progress Section -->
+        <section aria-label="Live queue progress" class="flex flex-col gap-gutter-md border-t border-outline-variant pt-gutter-lg">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div class="flex items-center justify-between p-gutter-md rounded bg-surface-container-lowest border border-outline-variant">
+              <span class="font-body text-body-lg text-on-surface-variant" data-design-text-token="body-lg">Now serving:</span>
+              <span class="font-headline text-headline-md text-primary tabular-nums" data-design-text-token="headline-md">8</span>
+            </div>
+            <div class="flex items-center justify-between p-gutter-md rounded bg-surface-container-lowest border border-outline-variant">
+              <span class="font-body text-body-lg text-on-surface-variant" data-design-text-token="body-lg">Patients before you:</span>
+              <span class="font-headline text-headline-md text-on-surface tabular-nums" data-design-text-token="headline-md">4</span>
+            </div>
+          </div>
+
+          <!-- Progress Bar -->
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Queue progress</span>
+              <span class="font-label text-label-md text-primary tabular-nums" data-design-text-token="label-md">8 of 12</span>
+            </div>
+            <div role="progressbar" aria-valuenow="67" aria-valuemin="0" aria-valuemax="100" aria-label="Queue progress" class="w-full h-4 rounded-full bg-surface-container overflow-hidden">
+              <div class="h-full w-2/3 rounded-full bg-primary"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Alert Banner -->
+        <div id="turn-near-banner" class="p-gutter-md rounded bg-warning-container text-on-warning-container border border-outline-variant flex items-center gap-gutter-sm" role="status">
+          <span class="material-symbols-outlined shrink-0" aria-hidden="true">notifications_active</span>
+          <p class="font-label text-label-lg" data-design-text-token="label-lg">
+            Your turn is near. Please be ready.
+          </p>
+        </div>
+
+        <!-- Cancel Token Action -->
+        <footer class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-gutter-md pt-gutter-xs">
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+            Waiting Area: Wing B • Room 4
+          </p>
+          <!-- COMPONENT: button-secondary -->
+          <button id="btn-cancel-token" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined" aria-hidden="true">cancel</span>
+            <span data-design-text-token="label-lg">Cancel token</span>
+          </button>
+        </footer>
+      </article>
+
+      <!-- Previous Tokens List -->
+      <section aria-labelledby="previous-tokens-heading" class="flex flex-col gap-gutter-md">
+        <h2 id="previous-tokens-heading" class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">
+          Previous Tokens
+        </h2>
+
+        <div class="flex flex-col gap-gutter-md">
+          <!-- Previous Token 1: In Progress -->
+          <!-- COMPONENT: card-elevated -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md">
+              <span class="inline-flex items-center justify-center w-14 h-14 rounded bg-primary-container text-on-primary-container font-headline text-title-lg tabular-nums shrink-0" data-design-text-token="title-lg">
+                #09
+              </span>
+              <div class="flex flex-col gap-gutter-xs">
+                <h3 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">[Doctor Name]</h3>
+                <p class="font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">
+                  Diagnostics • [Date]
+                </p>
+              </div>
+            </div>
+
+            <!-- COMPONENT: badge-primary -->
+            <span data-component-id="badge-primary" data-component-type="badge" data-component-variant="status" role="status" class="self-start sm:self-center inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-md shrink-0">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">stethoscope</span>
+              <span data-design-text-token="label-md">In Progress</span>
+            </span>
+          </article>
+
+          <!-- Previous Token 2: Completed -->
+          <!-- COMPONENT: card-elevated -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md">
+              <span class="inline-flex items-center justify-center w-14 h-14 rounded bg-surface-container-low text-on-surface font-headline text-title-lg tabular-nums shrink-0" data-design-text-token="title-lg">
+                #07
+              </span>
+              <div class="flex flex-col gap-gutter-xs">
+                <h3 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">[Doctor Name]</h3>
+                <p class="font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">
+                  Cardiology • [Date]
+                </p>
+              </div>
+            </div>
+
+            <!-- COMPONENT: badge-success -->
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="self-start sm:self-center inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md shrink-0">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-md">Completed</span>
+            </span>
+          </article>
+
+          <!-- Previous Token 3: Cancelled -->
+          <!-- COMPONENT: card-elevated -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md">
+              <span class="inline-flex items-center justify-center w-14 h-14 rounded bg-surface-container-low text-on-surface font-headline text-title-lg tabular-nums shrink-0" data-design-text-token="title-lg">
+                #04
+              </span>
+              <div class="flex flex-col gap-gutter-xs">
+                <h3 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">[Doctor Name]</h3>
+                <p class="font-body text-body-md text-on-surface-variant tabular-nums" data-design-text-token="body-md">
+                  Orthopedics • [Date]
+                </p>
+              </div>
+            </div>
+
+            <!-- COMPONENT: badge-error -->
+            <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="self-start sm:self-center inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-error-container text-on-error-container font-label text-label-md shrink-0">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">cancel</span>
+              <span data-design-text-token="label-md">Cancelled</span>
+            </span>
+          </article>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Footer (shared shell) -->
+    <footer class="border-t border-outline-variant bg-surface-container-lowest mt-gutter-xl">
+      <div class="max-w-7xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md">
+        <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+          Need assistance? Visit the Main Reception Desk or call extension 4100.
+        </p>
+        <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">
+          SmartQueue Hospital System
+        </span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const mobileBtn = document.getElementById('mobile-menu-btn');
+      const mobileDrawer = document.getElementById('mobile-nav-drawer');
+      if (mobileBtn && mobileDrawer) {
+        mobileBtn.addEventListener('click', () => {
+          const isHidden = mobileDrawer.classList.contains('hidden');
+          mobileDrawer.classList.toggle('hidden', !isHidden);
+          mobileBtn.setAttribute('aria-expanded', String(isHidden));
+        });
+      }
+
+      const cancelBtn = document.getElementById('btn-cancel-token');
+      const activeBadge = document.getElementById('active-token-badge');
+      const banner = document.getElementById('turn-near-banner');
+
+      if (cancelBtn && activeBadge) {
+        cancelBtn.addEventListener('click', () => {
+          activeBadge.className = 'self-start inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-error-container text-on-error-container font-label text-label-md shrink-0';
+          activeBadge.innerHTML = '<span class="material-symbols-outlined text-label-lg" aria-hidden="true">cancel</span><span data-design-text-token="label-md">Cancelled</span>';
+          cancelBtn.disabled = true;
+          cancelBtn.className = 'inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container text-outline font-label text-label-lg cursor-not-allowed';
+          if (banner) banner.classList.add('hidden');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
