@@ -3,6 +3,8 @@ const { isValidUuid, mapToken, mapUser, toHttpError } = require('../utils/mapper
 const {
   getTodayDateString,
   normalizeDateString,
+  resolveClientToday,
+  isDoctorAvailableOnDate,
   getQueueSummary,
   emitQueueUpdate,
 } = require('../utils/queueHelper');
@@ -46,7 +48,8 @@ const bookToken = async (req, res, next) => {
   try {
     const supabase = getSupabase();
     const doctorId = req.body.doctorId || req.body.doctor;
-    const rawDate = req.body.date;
+    const rawDate = req.body.appointmentDate || req.body.date;
+    const effectiveToday = resolveClientToday(req.body.today);
 
     if (!doctorId || !isValidUuid(doctorId)) {
       res.status(400);
@@ -61,6 +64,7 @@ const bookToken = async (req, res, next) => {
       .maybeSingle();
 
     if (docErr) {
+      console.error('Supabase verify doctor error:', docErr);
       throw toHttpError(docErr, 'Failed to verify doctor');
     }
 
@@ -69,15 +73,20 @@ const bookToken = async (req, res, next) => {
       throw new Error('Doctor not found');
     }
 
-    const date = normalizeDateString(rawDate);
+    const date = normalizeDateString(rawDate, effectiveToday);
     if (!date) {
       res.status(400);
       throw new Error('Invalid date format. Use YYYY-MM-DD');
     }
 
-    if (date < getTodayDateString()) {
+    if (date < effectiveToday) {
       res.status(400);
       throw new Error('Cannot book a token for a past date');
+    }
+
+    if (!isDoctorAvailableOnDate(doctorRow.available_timings, date)) {
+      res.status(400);
+      throw new Error('Doctor is not available on the selected appointment date');
     }
 
     // Prevent duplicate active booking for the same patient, doctor, and day
@@ -91,6 +100,7 @@ const bookToken = async (req, res, next) => {
       .limit(1);
 
     if (activeErr) {
+      console.error('Supabase active booking check error:', activeErr);
       throw toHttpError(activeErr, 'Failed to check existing bookings');
     }
 
@@ -110,47 +120,95 @@ const bookToken = async (req, res, next) => {
     }
 
     let createdRow = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const { data: lastRows, error: lastErr } = await supabase
+
+    // Preferred path: atomic RPC function assigning token numbers per (doctor_id, appointment_date)
+    const { data: rpcRow, error: rpcErr } = await supabase.rpc('book_doctor_token', {
+      p_patient_id: req.user._id,
+      p_doctor_id: doctorRow.id,
+      p_department: department,
+      p_appointment_date: date,
+    });
+
+    if (!rpcErr && rpcRow) {
+      const { data: joinedRow, error: joinErr } = await supabase
         .from('tokens')
-        .select('token_number')
-        .eq('doctor_id', doctorRow.id)
-        .eq('date', date)
-        .order('token_number', { ascending: false })
-        .limit(1);
-
-      if (lastErr) {
-        throw toHttpError(lastErr, 'Failed to determine next token number');
-      }
-
-      const nextTokenNumber = lastRows?.[0] ? lastRows[0].token_number + 1 : 1;
-
-      const { data: inserted, error: insertErr } = await supabase
-        .from('tokens')
-        .insert({
-          patient_id: req.user._id,
-          doctor_id: doctorRow.id,
-          department,
-          date,
-          token_number: nextTokenNumber,
-          status: 'Waiting',
-        })
         .select(
           '*, doctor:doctor_id(id, name, department, qualification, available_timings), patient:patient_id(id, name, phone, age, gender)'
         )
+        .eq('id', rpcRow.id)
         .single();
 
-      if (!insertErr) {
-        createdRow = inserted;
-        break;
+      if (joinErr) {
+        console.error('Supabase fetch booked token error:', joinErr);
+        throw toHttpError(joinErr, 'Failed to load booked token details');
+      }
+      createdRow = joinedRow;
+    } else if (rpcErr) {
+      const rpcMissing =
+        rpcErr.code === 'PGRST202' ||
+        rpcErr.code === '42883' ||
+        /book_doctor_token/i.test(rpcErr.message || '');
+
+      if (!rpcMissing) {
+        console.error('Supabase book_doctor_token RPC error:', rpcErr);
+        if (
+          rpcErr.code === '23505' ||
+          /already have an active token/i.test(rpcErr.message || '')
+        ) {
+          res.status(409);
+          throw new Error('You already have an active token with this doctor for this date');
+        }
+        throw toHttpError(rpcErr, 'Failed to book token');
       }
 
-      if (insertErr.code !== '23505' || attempt === 2) {
-        throw toHttpError(insertErr, 'Failed to book token');
+      // Fallback when migration_part_ab.sql RPC is not yet created in Supabase
+      console.warn(
+        'book_doctor_token RPC not found; using fallback insert. Run server/supabase/migration_part_ab.sql in Supabase.'
+      );
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const { data: lastRows, error: lastErr } = await supabase
+          .from('tokens')
+          .select('token_number')
+          .eq('doctor_id', doctorRow.id)
+          .eq('date', date)
+          .order('token_number', { ascending: false })
+          .limit(1);
+
+        if (lastErr) {
+          console.error('Supabase token sequence check error:', lastErr);
+          throw toHttpError(lastErr, 'Failed to determine next token number');
+        }
+
+        const nextTokenNumber = lastRows?.[0] ? lastRows[0].token_number + 1 : 1;
+
+        const { data: inserted, error: insertErr } = await supabase
+          .from('tokens')
+          .insert({
+            patient_id: req.user._id,
+            doctor_id: doctorRow.id,
+            department,
+            date,
+            token_number: nextTokenNumber,
+            status: 'Waiting',
+          })
+          .select(
+            '*, doctor:doctor_id(id, name, department, qualification, available_timings), patient:patient_id(id, name, phone, age, gender)'
+          )
+          .single();
+
+        if (!insertErr) {
+          createdRow = inserted;
+          break;
+        }
+
+        if (insertErr.code !== '23505' || attempt === 2) {
+          console.error('Supabase token insert error:', insertErr);
+          throw toHttpError(insertErr, 'Failed to book token');
+        }
       }
     }
 
-    await emitQueueUpdate(req.app, doctorRow.id, date);
+    await emitQueueUpdate(req.app, doctorRow.id, date, effectiveToday);
 
     res.status(201).json({ token: mapToken(createdRow) });
   } catch (error) {
@@ -234,7 +292,9 @@ const cancelToken = async (req, res, next) => {
       throw toHttpError(updateErr, 'Failed to cancel token');
     }
 
-    await emitQueueUpdate(req.app, updatedRow.doctor_id, updatedRow.date);
+    const tokenDate = updatedRow.appointment_date || updatedRow.date;
+    const effectiveToday = resolveClientToday(req.body?.today || req.query?.today);
+    await emitQueueUpdate(req.app, updatedRow.doctor_id, tokenDate, effectiveToday);
 
     res.status(200).json({ token: mapToken(updatedRow) });
   } catch (error) {
@@ -273,7 +333,8 @@ const getDoctorQueue = async (req, res, next) => {
       throw new Error('Doctor not found');
     }
 
-    const date = normalizeDateString(req.query.date);
+    const effectiveToday = resolveClientToday(req.query.today);
+    const date = normalizeDateString(req.query.date, effectiveToday);
     if (!date) {
       res.status(400);
       throw new Error('Invalid date format. Use YYYY-MM-DD');
@@ -298,7 +359,8 @@ const getDoctorQueue = async (req, res, next) => {
 const getDoctorAppointments = async (req, res, next) => {
   try {
     const supabase = getSupabase();
-    const date = normalizeDateString(req.query.date);
+    const effectiveToday = resolveClientToday(req.query.today);
+    const date = normalizeDateString(req.query.date, effectiveToday);
 
     if (!date) {
       res.status(400);
@@ -313,6 +375,7 @@ const getDoctorAppointments = async (req, res, next) => {
       .order('token_number', { ascending: true });
 
     if (error) {
+      console.error('Supabase getDoctorAppointments error:', error);
       throw toHttpError(error, 'Failed to load appointments');
     }
 
@@ -330,7 +393,16 @@ const getDoctorAppointments = async (req, res, next) => {
 const callNextToken = async (req, res, next) => {
   try {
     const supabase = getSupabase();
-    const today = getTodayDateString();
+    const today = resolveClientToday(req.body?.today || req.query?.today);
+    const requestedDate = req.body?.date || req.query?.date;
+
+    if (requestedDate) {
+      const normalized = normalizeDateString(requestedDate, null);
+      if (!normalized || normalized !== today) {
+        res.status(400);
+        throw new Error('Call next is only available for today’s appointments');
+      }
+    }
 
     const { data: activeRows, error: activeErr } = await supabase
       .from('tokens')
@@ -379,7 +451,7 @@ const callNextToken = async (req, res, next) => {
       throw toHttpError(updateErr, 'Failed to call next patient');
     }
 
-    await emitQueueUpdate(req.app, req.user._id, today);
+    await emitQueueUpdate(req.app, req.user._id, today, today);
 
     res.status(200).json({ token: mapToken(updatedRow) });
   } catch (error) {
@@ -396,6 +468,7 @@ const completeToken = async (req, res, next) => {
   try {
     const supabase = getSupabase();
     const { tokenId } = req.params;
+    const effectiveToday = resolveClientToday(req.body?.today || req.query?.today);
 
     if (!isValidUuid(tokenId)) {
       res.status(400);
@@ -422,6 +495,12 @@ const completeToken = async (req, res, next) => {
       throw new Error('You can only complete tokens assigned to you');
     }
 
+    const tokenDate = tokenRow.appointment_date || tokenRow.date;
+    if (String(tokenDate) !== effectiveToday) {
+      res.status(400);
+      throw new Error('Mark completed is only allowed for today’s appointments');
+    }
+
     if (tokenRow.status !== 'In Progress') {
       res.status(400);
       throw new Error(
@@ -440,7 +519,7 @@ const completeToken = async (req, res, next) => {
       throw toHttpError(updateErr, 'Failed to complete token');
     }
 
-    await emitQueueUpdate(req.app, updatedRow.doctor_id, updatedRow.date);
+    await emitQueueUpdate(req.app, updatedRow.doctor_id, updatedRow.appointment_date || updatedRow.date, effectiveToday);
 
     res.status(200).json({ token: mapToken(updatedRow) });
   } catch (error) {

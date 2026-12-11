@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import DoctorLayout from '../components/DoctorLayout';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import { getLocalTodayDateString } from '../utils/dateUtils';
+import { formatDateTimeTo12h } from '../utils/time';
 
 const EMPTY_MEDICINE = () => ({ name: '', dosage: '', duration: '' });
 
@@ -9,16 +11,6 @@ const STATUS_BADGE_CLASSES = {
   Completed: 'bg-success-container text-on-success-container',
   'In Progress': 'bg-primary-container text-on-primary-container',
   Waiting: 'bg-warning-container text-on-warning-container',
-};
-
-const formatTokenTime = (isoDate) => {
-  if (!isoDate) return '—';
-  const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return '—';
-  return parsed.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 };
 
 const getFormattedToday = () =>
@@ -58,10 +50,13 @@ export default function DoctorPrescribePage() {
   }, [user]);
 
   const loadAppointments = async () => {
+    const todayStr = getLocalTodayDateString();
     setLoadingPatients(true);
     setPatientsError('');
     try {
-      const { data } = await api.get('/doctor/appointments');
+      const { data } = await api.get('/doctor/appointments', {
+        params: { date: todayStr, today: todayStr },
+      });
       const eligible = (data.appointments || []).filter((t) => t.status !== 'Cancelled');
       setAppointments(eligible);
 
@@ -87,8 +82,11 @@ export default function DoctorPrescribePage() {
     let active = true;
 
     const fetchInitial = async () => {
+      const todayStr = getLocalTodayDateString();
       try {
-        const { data } = await api.get('/doctor/appointments');
+        const { data } = await api.get('/doctor/appointments', {
+          params: { date: todayStr, today: todayStr },
+        });
         if (!active) return;
         const eligible = (data.appointments || []).filter((t) => t.status !== 'Cancelled');
         setAppointments(eligible);
@@ -321,7 +319,7 @@ export default function DoctorPrescribePage() {
                           isSelected ? 'text-primary' : 'text-on-surface-variant'
                         }`}
                       >
-                        Token {appt.tokenNumber} • {formatTokenTime(appt.createdAt)}
+                        Token {appt.tokenNumber} • {appt.date || todayLabel} • {formatDateTimeTo12h(appt.createdAt)}
                       </span>
                     </div>
                     <span

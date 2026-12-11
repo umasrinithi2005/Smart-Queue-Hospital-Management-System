@@ -3,11 +3,17 @@ import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import api from '../services/api';
 import socket from '../services/socket';
+import { formatDisplayDate, getLocalTodayDateString } from '../utils/dateUtils';
+import { formatAvailableTimings12h, formatDateTimeTo12h } from '../utils/time';
 
 const STATUS_BADGE_MAP = {
   Waiting: {
     classes: 'bg-warning-container text-on-warning-container',
     icon: 'schedule',
+  },
+  Upcoming: {
+    classes: 'bg-primary-container text-on-primary-container',
+    icon: 'event',
   },
   'In Progress': {
     classes: 'bg-primary-container text-on-primary-container',
@@ -44,6 +50,7 @@ function StatusBadge({ status }) {
  * a "Your turn is near" banner, cancel confirmation modal, and previous tokens list.
  */
 export default function PatientTokensPage() {
+  const [todayStr] = useState(getLocalTodayDateString);
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,7 +59,7 @@ export default function PatientTokensPage() {
   const [queueLoading, setQueueLoading] = useState(false);
   const [queueError, setQueueError] = useState('');
 
-  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelling, setCancelling] = useState(false);
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
@@ -99,26 +106,34 @@ export default function PatientTokensPage() {
     };
   }, []);
 
-  // Prioritize an active 'In Progress' or 'Waiting' token
+  // Prioritize today's active 'In Progress' or 'Waiting' token for live queue tracking
   const activeToken = useMemo(() => {
     return (
-      tokens.find((t) => t.status === 'In Progress') ||
-      tokens.find((t) => t.status === 'Waiting') ||
+      tokens.find((t) => t.date === todayStr && t.status === 'In Progress') ||
+      tokens.find((t) => t.date === todayStr && t.status === 'Waiting') ||
       null
     );
-  }, [tokens]);
+  }, [tokens, todayStr]);
+
+  // Future-dated Waiting tokens are shown as Upcoming (without live queue progress)
+  const upcomingTokens = useMemo(() => {
+    return tokens
+      .filter((t) => t.date > todayStr && (t.status === 'Waiting' || t.status === 'In Progress'))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.tokenNumber - b.tokenNumber);
+  }, [tokens, todayStr]);
 
   const previousTokens = useMemo(() => {
-    if (!activeToken) return tokens;
-    return tokens.filter((t) => t._id !== activeToken._id);
-  }, [tokens, activeToken]);
+    const upcomingIds = new Set(upcomingTokens.map((t) => t._id));
+    return tokens.filter((t) => t._id !== activeToken?._id && !upcomingIds.has(t._id));
+  }, [tokens, activeToken, upcomingTokens]);
 
   const activeDoctorId = activeToken?.doctor?._id || activeToken?.doctor || null;
   const activeDate = activeToken?.date || null;
+  const isTodayActiveToken = Boolean(activeToken && activeDate === todayStr);
 
-  // Fetch initial live queue summary and subscribe to Socket.IO room for real-time updates
+  // Fetch initial live queue summary and subscribe to Socket.IO ONLY for today's active token
   useEffect(() => {
-    if (!activeDoctorId) {
+    if (!activeDoctorId || !isTodayActiveToken) {
       return undefined;
     }
 
@@ -127,7 +142,7 @@ export default function PatientTokensPage() {
     const loadQueue = async () => {
       try {
         const { data } = await api.get(`/queue/${activeDoctorId}`, {
-          params: activeDate ? { date: activeDate } : undefined,
+          params: { date: todayStr, today: todayStr },
         });
         if (isMounted) {
           setQueueData(data);
@@ -146,16 +161,15 @@ export default function PatientTokensPage() {
 
     loadQueue();
 
-    // Connect Socket.IO and join the doctor's queue room
+    // Connect Socket.IO and join room filtered by doctorId and today's date
     const handleConnect = () => {
-      socket.emit('queue:join', activeDoctorId);
+      socket.emit('queue:join', { doctorId: activeDoctorId, date: todayStr });
     };
 
     const handleQueueUpdate = (payload) => {
       if (!isMounted) return;
-      if (String(payload?.doctorId) === String(activeDoctorId)) {
+      if (String(payload?.doctorId) === String(activeDoctorId) && payload?.date === todayStr) {
         setQueueData(payload);
-        // Silently refresh patient's token status (e.g., Waiting -> In Progress / Completed)
         fetchMyTokens({ silent: true });
       }
     };
@@ -166,7 +180,7 @@ export default function PatientTokensPage() {
     if (!socket.connected) {
       socket.connect();
     } else {
-      socket.emit('queue:join', activeDoctorId);
+      socket.emit('queue:join', { doctorId: activeDoctorId, date: todayStr });
     }
 
     return () => {
@@ -174,10 +188,10 @@ export default function PatientTokensPage() {
       socket.off('connect', handleConnect);
       socket.off('queue:update', handleQueueUpdate);
       if (socket.connected) {
-        socket.emit('queue:leave', activeDoctorId);
+        socket.emit('queue:leave', { doctorId: activeDoctorId, date: todayStr });
       }
     };
-  }, [activeDoctorId, activeDate, fetchMyTokens]);
+  }, [activeDoctorId, isTodayActiveToken, todayStr, fetchMyTokens]);
 
   // Calculate patients ahead of the active token
   const patientsBeforeMe = useMemo(() => {
@@ -231,19 +245,22 @@ export default function PatientTokensPage() {
       (activeToken.status === 'Waiting' && patientsBeforeMe <= 2));
 
   const handleConfirmCancel = async () => {
-    if (!activeToken) return;
+    if (!cancelTarget) return;
     setCancelling(true);
     setActionError('');
     setActionSuccess('');
 
     try {
-      await api.patch(`/tokens/${activeToken._id}/cancel`);
-      setShowCancelModal(false);
-      setActionSuccess(`Token #${activeToken.tokenNumber} has been cancelled.`);
+      await api.patch(`/tokens/${cancelTarget._id}/cancel`, { today: todayStr });
+      setActionSuccess(
+        `Token #${cancelTarget.tokenNumber} (${formatDisplayDate(cancelTarget.date)}) has been cancelled.`
+      );
+      setCancelTarget(null);
       await fetchMyTokens({ silent: true });
     } catch (err) {
+      console.error('Cancel token error:', err.response?.data || err.message);
       setActionError(err.response?.data?.message || 'Unable to cancel token. Please try again.');
-      setShowCancelModal(false);
+      setCancelTarget(null);
     } finally {
       setCancelling(false);
     }
@@ -363,9 +380,11 @@ export default function PatientTokensPage() {
                     </span>
                   </div>
                   <div className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-on-surface-variant">Date</span>
+                    <span className="font-label text-label-md text-on-surface-variant">
+                      Appointment Date
+                    </span>
                     <span className="font-title text-title-md text-on-surface tabular-nums">
-                      {activeToken.date}
+                      {formatDisplayDate(activeToken.date)} ({activeToken.date})
                     </span>
                   </div>
                 </div>
@@ -451,15 +470,18 @@ export default function PatientTokensPage() {
                 <footer className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-gutter-md pt-gutter-xs">
                   <p className="font-body text-body-md text-on-surface-variant">
                     {activeToken.doctor?.availableTimings
-                      ? `Clinic Timings: ${activeToken.doctor.availableTimings}`
-                      : 'Please remain available in the waiting area.'}
+                      ? `Clinic Timings: ${formatAvailableTimings12h(activeToken.doctor.availableTimings)}`
+                      : 'Clinic Timings: Not set'}
+                    {activeToken.createdAt
+                      ? ` • Booked at ${formatDateTimeTo12h(activeToken.createdAt)}`
+                      : ''}
                   </p>
 
                   {activeToken.status === 'Waiting' && (
                     <button
                       id="btn-cancel-token"
                       type="button"
-                      onClick={() => setShowCancelModal(true)}
+                      onClick={() => setCancelTarget(activeToken)}
                       className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
                     >
                       <span className="material-symbols-outlined" aria-hidden="true">
@@ -470,7 +492,7 @@ export default function PatientTokensPage() {
                   )}
                 </footer>
               </article>
-            ) : (
+            ) : upcomingTokens.length === 0 ? (
               <div className="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-xl shadow-sm text-center flex flex-col items-center gap-gutter-md">
                 <span
                   className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-surface-container-low text-outline"
@@ -485,7 +507,7 @@ export default function PatientTokensPage() {
                   <p className="font-body text-body-md text-on-surface-variant">
                     {tokens.length === 0
                       ? 'Book a consultation token from the Home page to track your queue here.'
-                      : 'You do not have an active consultation token right now.'}
+                      : 'You do not have an active or upcoming consultation token right now.'}
                   </p>
                 </div>
                 <Link
@@ -495,6 +517,65 @@ export default function PatientTokensPage() {
                   Book a Token
                 </Link>
               </div>
+            ) : null}
+
+            {/* Upcoming Future-Date Appointments (shown as "Upcoming", no live queue section) */}
+            {upcomingTokens.length > 0 && (
+              <section aria-labelledby="upcoming-tokens-heading" className="flex flex-col gap-gutter-md">
+                <h2 id="upcoming-tokens-heading" className="font-headline text-headline-md text-on-surface">
+                  Upcoming Tokens
+                </h2>
+                <div className="flex flex-col gap-gutter-md">
+                  {upcomingTokens.map((token) => (
+                    <article
+                      key={token._id}
+                      className="w-full bg-surface-container-lowest border border-primary/50 rounded p-gutter-lg shadow-sm flex flex-col gap-gutter-md"
+                    >
+                      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+                        <div className="flex items-center gap-gutter-md">
+                          <span className="inline-flex items-center justify-center w-14 h-14 rounded bg-primary-container text-on-primary-container font-headline text-title-lg tabular-nums shrink-0">
+                            #{String(token.tokenNumber).padStart(2, '0')}
+                          </span>
+                          <div className="flex flex-col gap-gutter-xs">
+                            <h3 className="font-title text-title-lg text-on-surface">
+                              {token.doctor?.name || '—'}
+                            </h3>
+                            <p className="font-body text-body-md text-on-surface-variant tabular-nums">
+                              {token.department} • Appointment date: {formatDisplayDate(token.date)} ({token.date})
+                              {token.createdAt
+                                ? ` • Booked at ${formatDateTimeTo12h(token.createdAt)}`
+                                : ''}
+                            </p>
+                            {token.doctor?.availableTimings && (
+                              <p className="font-body text-label-md text-on-surface-variant tabular-nums">
+                                Clinic Timings: {formatAvailableTimings12h(token.doctor.availableTimings)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <StatusBadge status="Upcoming" />
+                      </header>
+
+                      <footer className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md pt-gutter-sm border-t border-outline-variant">
+                        <p className="font-body text-body-md text-on-surface-variant">
+                          Live queue updates open on {formatDisplayDate(token.date)}.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(token)}
+                          className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
+                        >
+                          <span className="material-symbols-outlined" aria-hidden="true">
+                            cancel
+                          </span>
+                          <span>Cancel token</span>
+                        </button>
+                      </footer>
+                    </article>
+                  ))}
+                </div>
+              </section>
             )}
 
             {/* Previous Tokens List */}
@@ -534,7 +615,10 @@ export default function PatientTokensPage() {
                               {token.doctor?.name || '—'}
                             </h3>
                             <p className="font-body text-body-md text-on-surface-variant tabular-nums">
-                              {token.department} • {token.date}
+                              {token.department} • Appointment date: {formatDisplayDate(token.date)} ({token.date})
+                              {token.createdAt
+                                ? ` • ${formatDateTimeTo12h(token.createdAt)}`
+                                : ''}
                             </p>
                           </div>
                         </div>
@@ -551,7 +635,7 @@ export default function PatientTokensPage() {
       </main>
 
       {/* Cancel Confirmation Dialog */}
-      {showCancelModal && activeToken && (
+      {cancelTarget && (
         <div
           role="dialog"
           aria-modal="true"
@@ -564,23 +648,23 @@ export default function PatientTokensPage() {
                 warning
               </span>
               <h2 id="cancel-dialog-title" className="font-title text-title-lg text-on-surface">
-                Cancel Token #{activeToken.tokenNumber}?
+                Cancel Token #{cancelTarget.tokenNumber}?
               </h2>
             </div>
 
             <p className="font-body text-body-md text-on-surface-variant">
               Are you sure you want to cancel your consultation token with{' '}
               <strong className="font-semibold text-on-surface">
-                {activeToken.doctor?.name || 'your doctor'}
+                {cancelTarget.doctor?.name || 'your doctor'}
               </strong>{' '}
-              for {activeToken.date}? This action cannot be undone.
+              for {formatDisplayDate(cancelTarget.date)} ({cancelTarget.date})? This action cannot be undone.
             </p>
 
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-gutter-sm pt-gutter-sm">
               <button
                 type="button"
                 disabled={cancelling}
-                onClick={() => setShowCancelModal(false)}
+                onClick={() => setCancelTarget(null)}
                 className="min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low font-label text-label-lg transition-colors duration-state-change ease-state-change"
               >
                 Keep Token

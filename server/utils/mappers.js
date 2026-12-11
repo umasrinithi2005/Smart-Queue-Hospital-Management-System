@@ -36,12 +36,14 @@ const mapUser = (row, { includePassword = false } = {}) => {
  */
 const mapToken = (row) => {
   if (!row) return null;
+  const resolvedDate = row.appointment_date || row.date;
   return {
     _id: row.id,
     patient: row.patient && typeof row.patient === 'object' ? mapUser(row.patient) : row.patient_id,
     doctor: row.doctor && typeof row.doctor === 'object' ? mapUser(row.doctor) : row.doctor_id,
     department: row.department,
-    date: row.date,
+    date: resolvedDate,
+    appointmentDate: resolvedDate,
     tokenNumber: row.token_number,
     status: row.status,
     createdAt: row.created_at,

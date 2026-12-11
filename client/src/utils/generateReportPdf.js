@@ -1,15 +1,20 @@
 import { jsPDF } from 'jspdf';
+import { formatDateTimeTo12h } from './time';
 
 /**
  * Generate and download a clean PDF consultation & prescription report using jsPDF.
  */
 export function downloadReportPdf(report, patientUser) {
   const doc = new jsPDF();
-  const reportDate = report.token?.date || (report.createdAt ? report.createdAt.slice(0, 10) : 'N/A');
+  const reportDate =
+    report.token?.appointmentDate ||
+    report.token?.date ||
+    (report.createdAt ? report.createdAt.slice(0, 10) : 'Not set');
+  const reportTime = report.createdAt ? formatDateTimeTo12h(report.createdAt) : 'Not set';
   const doctorName = report.doctor?.name || 'Doctor';
-  const department = report.token?.department || report.doctor?.department || 'General';
+  const department = report.token?.department || report.doctor?.department || '—';
   const qualification = report.doctor?.qualification ? ` (${report.doctor.qualification})` : '';
-  const tokenNumber = report.token?.tokenNumber ? `#${report.token.tokenNumber}` : 'N/A';
+  const tokenNumber = report.token?.tokenNumber ? `#${report.token.tokenNumber}` : '—';
 
   // Header Banner
   doc.setFillColor(15, 118, 110); // #0F766E primary teal
@@ -31,7 +36,8 @@ export function downloadReportPdf(report, patientUser) {
     ['Patient Name:', patientUser?.name || 'Patient'],
     ['Doctor:', `${doctorName}${qualification}`],
     ['Department:', department],
-    ['Date:', reportDate],
+    ['Appointment Date:', reportDate],
+    ['Consultation Time:', reportTime],
     ['Token Number:', tokenNumber],
   ];
 

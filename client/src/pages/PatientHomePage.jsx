@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
+import { DEPARTMENTS } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import {
+  evaluateDateForDoctor,
+  formatDisplayDate,
+  getLocalTodayDateString,
+  getUpcomingDateOptions,
+  parseDoctorAvailableDays,
+} from '../utils/dateUtils';
 import { getInitials } from '../utils/getInitials';
-
-const DEPARTMENTS = [
-  'General Medicine',
-  'Cardiology',
-  'Orthopedics',
-  'Pediatrics',
-];
+import { formatAvailableTimings12h } from '../utils/time';
 
 const getFormattedToday = () =>
   new Date().toLocaleDateString('en-US', {
@@ -21,21 +23,28 @@ const getFormattedToday = () =>
 
 /**
  * Patient Home page styled to match the SmartQueue Stitch design.
- * Two-step selection flow: first choose a department, then select a doctor
- * fetched from Supabase (via GET /api/doctors?department=...) and book a token.
+ * Step 1: Choose department -> Step 2: Select doctor -> Step 3: Select appointment date -> Book Token.
  */
 export default function PatientHomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const redirectTimerRef = useRef(null);
 
+  const [todayStr] = useState(getLocalTodayDateString);
   const [todayLabel] = useState(getFormattedToday);
+  const dateOptions = useMemo(() => getUpcomingDateOptions(7), []);
+
   const [selectedDepartment, setSelectedDepartment] = useState('');
   const [doctors, setDoctors] = useState([]);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
+  const [selectedDate, setSelectedDate] = useState('');
 
   const [loadingDoctors, setLoadingDoctors] = useState(false);
   const [doctorsError, setDoctorsError] = useState('');
+
+  const [loadingDateStats, setLoadingDateStats] = useState(false);
+  const [dateStatsError, setDateStatsError] = useState('');
+  const [dateBookedCount, setDateBookedCount] = useState(null);
 
   const [activeToken, setActiveToken] = useState(null);
   const [liveQueue, setLiveQueue] = useState(null);
@@ -55,15 +64,23 @@ export default function PatientHomePage() {
   // Fetch patient's active token and its live queue summary for the quick-link cards
   useEffect(() => {
     const fetchQuickLinkData = async () => {
+      const localToday = getLocalTodayDateString();
       try {
         const { data } = await api.get('/tokens/my');
-        const current = (data.tokens || []).find(
-          (t) => t.status === 'Waiting' || t.status === 'In Progress'
+        const list = data.tokens || [];
+        const todayCurrent =
+          list.find((t) => t.date === localToday && t.status === 'In Progress') ||
+          list.find((t) => t.date === localToday && t.status === 'Waiting');
+        const upcomingCurrent = list.find(
+          (t) => t.date >= localToday && (t.status === 'Waiting' || t.status === 'In Progress')
         );
-        setActiveToken(current || null);
+        const current = todayCurrent || upcomingCurrent || null;
+        setActiveToken(current);
 
-        if (current?.doctor?._id) {
-          const queueRes = await api.get(`/queue/${current.doctor._id}`);
+        if (current?.doctor?._id && current.date === localToday) {
+          const queueRes = await api.get(`/queue/${current.doctor._id}`, {
+            params: { date: localToday, today: localToday },
+          });
           setLiveQueue(queueRes.data);
         } else {
           setLiveQueue(null);
@@ -75,6 +92,47 @@ export default function PatientHomePage() {
 
     fetchQuickLinkData();
   }, []);
+
+  // Fetch booked patient count from Supabase when both doctor and date are selected
+  useEffect(() => {
+    if (!selectedDoctor?._id || !selectedDate) {
+      return undefined;
+    }
+
+    let active = true;
+    const localToday = getLocalTodayDateString();
+
+    const loadBookedCount = async () => {
+      try {
+        const { data } = await api.get(`/queue/${selectedDoctor._id}`, {
+          params: { date: selectedDate, today: localToday },
+        });
+        if (!active) return;
+        const count =
+          typeof data.bookedCount === 'number'
+            ? data.bookedCount
+            : (data.waitingCount || 0) + (data.nowServing ? 1 : 0) + (data.completedCount || 0);
+        setDateBookedCount(count);
+        setDateStatsError('');
+      } catch (err) {
+        if (!active) return;
+        const message =
+          err.response?.data?.message ||
+          err.message ||
+          'Unable to load booked patient count for the selected date.';
+        console.error('Supabase date booked count error:', message, err);
+        setDateStatsError(message);
+        setDateBookedCount(null);
+      } finally {
+        if (active) setLoadingDateStats(false);
+      }
+    };
+
+    loadBookedCount();
+    return () => {
+      active = false;
+    };
+  }, [selectedDoctor?._id, selectedDate]);
 
   const retryFetchDoctors = useCallback(async (department) => {
     if (!department) return;
@@ -137,6 +195,9 @@ export default function PatientHomePage() {
     const nextDepartment = e.target.value;
     setSelectedDepartment(nextDepartment);
     setSelectedDoctor(null);
+    setSelectedDate('');
+    setDateBookedCount(null);
+    setDateStatsError('');
     setDoctors([]);
     setDoctorsError('');
     setBookingError('');
@@ -146,6 +207,27 @@ export default function PatientHomePage() {
 
   const handleSelectDoctor = (doctor) => {
     setSelectedDoctor(doctor);
+    setSelectedDate('');
+    setDateBookedCount(null);
+    setDateStatsError('');
+    setBookingError('');
+    setBookingSuccess('');
+  };
+
+  const handleSelectDate = (dateOption) => {
+    const check = evaluateDateForDoctor(
+      dateOption.dateStr,
+      selectedDoctor?.availableTimings,
+      getLocalTodayDateString()
+    );
+    if (!check.available) {
+      setBookingError(check.reason);
+      return;
+    }
+    setSelectedDate(dateOption.dateStr);
+    setLoadingDateStats(true);
+    setDateStatsError('');
+    setDateBookedCount(null);
     setBookingError('');
     setBookingSuccess('');
   };
@@ -154,18 +236,31 @@ export default function PatientHomePage() {
     setBookingError('');
     setBookingSuccess('');
 
-    if (!selectedDepartment || !selectedDoctor) return;
+    if (!selectedDepartment || !selectedDoctor || !selectedDate) return;
+
+    const currentToday = getLocalTodayDateString();
+    const dateCheck = evaluateDateForDoctor(
+      selectedDate,
+      selectedDoctor.availableTimings,
+      currentToday
+    );
+    if (!dateCheck.available) {
+      setBookingError(dateCheck.reason);
+      return;
+    }
 
     setBookingLoading(true);
     try {
       const { data } = await api.post('/tokens', {
         doctorId: selectedDoctor._id,
         department: selectedDepartment,
+        date: selectedDate,
+        today: currentToday,
       });
 
       const bookedToken = data.token;
       setBookingSuccess(
-        `Token #${bookedToken.tokenNumber} booked with ${selectedDoctor.name} for ${bookedToken.date}. Redirecting to Tokens...`
+        `Token #${bookedToken.tokenNumber} booked with ${selectedDoctor.name} (${selectedDepartment}) for ${formatDisplayDate(bookedToken.date)}. Redirecting to Tokens...`
       );
 
       redirectTimerRef.current = setTimeout(() => {
@@ -176,14 +271,31 @@ export default function PatientHomePage() {
         error.response?.data?.message ||
         error.message ||
         'Could not book token. Please try again.';
-      console.error('Book token error:', message, error);
+      console.error('Supabase book token error:', message, error);
       setBookingError(message);
     } finally {
       setBookingLoading(false);
     }
   };
 
-  const isBookDisabled = bookingLoading || !selectedDepartment || !selectedDoctor;
+  const selectedDateEval = useMemo(() => {
+    if (!selectedDoctor || !selectedDate) {
+      return { available: false, reason: '' };
+    }
+    return evaluateDateForDoctor(selectedDate, selectedDoctor.availableTimings, todayStr);
+  }, [selectedDoctor, selectedDate, todayStr]);
+
+  const doctorAvailableDaysSet = useMemo(
+    () => (selectedDoctor ? parseDoctorAvailableDays(selectedDoctor.availableTimings) : null),
+    [selectedDoctor]
+  );
+
+  const isBookDisabled =
+    bookingLoading ||
+    !selectedDepartment ||
+    !selectedDoctor ||
+    !selectedDate ||
+    !selectedDateEval.available;
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
@@ -219,7 +331,7 @@ export default function PatientHomePage() {
                 <h2 className="font-title text-title-lg text-on-surface">My Current Token</h2>
                 <p className="font-body text-body-md text-on-surface-variant tabular-nums">
                   {activeToken
-                    ? `Token #${activeToken.tokenNumber} • ${activeToken.doctor?.name || 'Doctor'}`
+                    ? `Token #${activeToken.tokenNumber} • ${activeToken.doctor?.name || '—'} • ${activeToken.date}`
                     : 'No active token • View or manage tokens'}
                 </p>
               </div>
@@ -260,12 +372,12 @@ export default function PatientHomePage() {
         <section aria-labelledby="book-token-heading" className="flex flex-col gap-gutter-lg">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
             <div className="flex flex-col gap-gutter-xs">
-              <h2 id="book-token-heading" className="font-headline text-headline-md text-on-surface">
-                Book a token
-              </h2>
-              <p className="font-body text-body-md text-on-surface-variant">
-                Step 1: Choose a department. Step 2: Select an available doctor and book your token.
-              </p>
+                <h2 id="book-token-heading" className="font-headline text-headline-md text-on-surface">
+                  Book a token
+                </h2>
+                <p className="font-body text-body-md text-on-surface-variant">
+                  Step 1: Choose a department. Step 2: Select a doctor. Step 3: Pick an appointment date and book.
+                </p>
             </div>
 
             {/* Department Dropdown */}
@@ -415,7 +527,7 @@ export default function PatientHomePage() {
                             schedule
                           </span>
                           <span className="font-body text-body-md text-on-surface tabular-nums">
-                            {doctor.availableTimings || 'Timings not specified'}
+                            {formatAvailableTimings12h(doctor.availableTimings)}
                           </span>
                         </div>
                       </div>
@@ -434,6 +546,109 @@ export default function PatientHomePage() {
                         </button>
                       </footer>
                     </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Step 3: Appointment Date Picker (Enabled once a doctor is selected) */}
+          <div
+            aria-disabled={!selectedDoctor}
+            className={`flex flex-col gap-gutter-md ${
+              !selectedDoctor ? 'opacity-60 pointer-events-none select-none' : ''
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-xs">
+              <div>
+                <h3 className="font-title text-title-lg text-on-surface">
+                  Select Appointment Date
+                </h3>
+                <p className="font-body text-body-md text-on-surface-variant">
+                  {!selectedDoctor
+                    ? 'Select a doctor above to view available dates for the next 7 days.'
+                      : doctorAvailableDaysSet
+                        ? `Schedule: ${formatAvailableTimings12h(selectedDoctor.availableTimings)} (unavailable days are disabled)`
+                        : `Schedule: ${formatAvailableTimings12h(selectedDoctor.availableTimings)} • All days over the next 7 days are available.`}
+                </p>
+              </div>
+              {selectedDoctor && selectedDate && (
+                <div className="text-left sm:text-right">
+                  {loadingDateStats ? (
+                    <span className="font-label text-label-md text-on-surface-variant">
+                      Checking booked patients...
+                    </span>
+                  ) : dateStatsError ? (
+                    <span role="alert" className="font-label text-label-md text-error">
+                      {dateStatsError}
+                    </span>
+                  ) : (
+                    <span
+                      id="date-booked-count"
+                      className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface tabular-nums"
+                    >
+                      <span className="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">
+                        group
+                      </span>
+                      <span>
+                        {dateBookedCount === 1
+                          ? '1 patient already booked'
+                          : `${dateBookedCount ?? 0} patients already booked`}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!selectedDoctor ? (
+              <div className="rounded border border-dashed border-outline-variant bg-surface-container-low p-gutter-lg text-center">
+                <p className="font-body text-body-md text-on-surface-variant">
+                  Select a doctor first to pick an appointment date.
+                </p>
+              </div>
+            ) : (
+              <div
+                id="appointment-date-picker"
+                role="radiogroup"
+                aria-label="Appointment date selection"
+                className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-gutter-sm"
+              >
+                {dateOptions.map((option) => {
+                  const dateCheck = evaluateDateForDoctor(
+                    option.dateStr,
+                    selectedDoctor.availableTimings,
+                    todayStr
+                  );
+                  const isChosen = selectedDate === option.dateStr;
+
+                  return (
+                    <button
+                      key={option.dateStr}
+                      type="button"
+                      role="radio"
+                      aria-checked={isChosen}
+                      disabled={!dateCheck.available}
+                      onClick={() => handleSelectDate(option)}
+                      title={!dateCheck.available ? dateCheck.reason : option.fullLabel}
+                      className={`flex flex-col items-center justify-center gap-0.5 px-gutter-sm py-gutter-md rounded border text-center transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                        !dateCheck.available
+                          ? 'bg-surface-container-low border-outline-variant text-outline opacity-50 cursor-not-allowed'
+                          : isChosen
+                            ? 'bg-primary text-on-primary border-primary shadow-sm'
+                            : 'bg-surface-container-lowest border-outline-variant text-on-surface hover:border-primary hover:bg-surface-container-low'
+                      }`}
+                    >
+                      <span className="font-label text-label-sm uppercase tracking-wider">
+                        {option.isToday ? 'Today' : option.weekdayShort}
+                      </span>
+                      <span className="font-headline text-title-lg tabular-nums">
+                        {option.dayNum}
+                      </span>
+                      <span className="font-body text-label-sm">
+                        {option.monthShort}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
@@ -469,19 +684,61 @@ export default function PatientHomePage() {
             </div>
           )}
 
-          {/* Book Token Action Bar */}
-          <div className="bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-gutter-md">
-            <div className="flex flex-col gap-gutter-xs">
+          {/* Confirmation Summary & Book Token Action Bar */}
+          <div className="bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-gutter-md">
+            <div className="flex flex-col gap-gutter-xs flex-1">
               <span className="font-label text-label-md text-on-surface-variant">
-                Selected Consultation
+                {selectedDepartment && selectedDoctor && selectedDate
+                  ? 'Booking Confirmation Summary'
+                  : 'Selected Consultation'}
               </span>
-              <p id="selected-doctor-label" className="font-title text-title-md text-on-surface">
-                {!selectedDepartment
-                  ? 'Select a department and doctor above to continue'
-                  : selectedDoctor
-                    ? `${selectedDoctor.name} • ${selectedDepartment}`
-                    : `Department: ${selectedDepartment} — select a doctor above`}
-              </p>
+              {selectedDepartment && selectedDoctor && selectedDate ? (
+                <div
+                  id="booking-summary"
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-sm pt-gutter-xs"
+                >
+                  <div>
+                    <span className="block font-label text-label-sm text-on-surface-variant">
+                      Doctor
+                    </span>
+                    <span id="selected-doctor-label" className="font-title text-title-md text-on-surface">
+                      {selectedDoctor.name}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block font-label text-label-sm text-on-surface-variant">
+                      Department
+                    </span>
+                    <span className="font-title text-title-md text-on-surface">
+                      {selectedDepartment}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block font-label text-label-sm text-on-surface-variant">
+                      Appointment Date
+                    </span>
+                    <span className="font-title text-title-md text-primary tabular-nums">
+                      {formatDisplayDate(selectedDate)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block font-label text-label-sm text-on-surface-variant">
+                      Clinic Timings
+                    </span>
+                    <span className="font-body text-body-md text-on-surface tabular-nums">
+                      {formatAvailableTimings12h(selectedDoctor.availableTimings)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p id="selected-doctor-label" className="font-title text-title-md text-on-surface">
+                  {!selectedDepartment
+                    ? 'Select a department, doctor, and date above to continue'
+                    : !selectedDoctor
+                      ? `Department: ${selectedDepartment} — select a doctor above`
+                      : `${selectedDoctor.name} • ${selectedDepartment} — pick an appointment date above`}
+                </p>
+              )}
             </div>
 
             <button
@@ -489,7 +746,7 @@ export default function PatientHomePage() {
               type="button"
               onClick={handleBookToken}
               disabled={isBookDisabled}
-              className="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md min-h-[56px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
+              className="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md min-h-[56px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
             >
               <span>{bookingLoading ? 'Booking...' : 'Book Token'}</span>
             </button>

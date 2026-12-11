@@ -1,87 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DoctorLayout from '../components/DoctorLayout';
+import TimePicker12h from '../components/TimePicker12h';
+import { DEPARTMENTS } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { getInitials } from '../utils/getInitials';
+import {
+  DAYS_OF_WEEK,
+  formatAvailableTimings12h,
+  formatScheduleRowsForStorage,
+  formatTimeRange,
+  parseScheduleRows,
+} from '../utils/time';
 
-const DEPARTMENT_OPTIONS = [
-  'General Medicine',
-  'Cardiology',
-  'Orthopedics',
-  'Pediatrics',
-];
-
-const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/**
- * Convert 24h "HH:MM" time string to 12h "hh:mm AM/PM" display string.
- */
-const format24To12 = (time24) => {
-  if (!time24 || !time24.includes(':')) return '';
-  const [hStr, mStr] = time24.split(':');
-  let hour = Number(hStr);
-  const minute = mStr.padStart(2, '0');
-  const period = hour >= 12 ? 'PM' : 'AM';
-  hour = hour % 12 || 12;
-  return `${String(hour).padStart(2, '0')}:${minute} ${period}`;
-};
-
-/**
- * Convert 12h "09:00 AM" / "01:30 PM" or 24h "13:30" into 24h "HH:MM" for <input type="time">.
- */
-const parseTimeTo24 = (raw) => {
-  const match = String(raw)
-    .trim()
-    .match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
-  if (!match) return null;
-  let hour = Number(match[1]);
-  const minute = match[2];
-  const meridiem = match[3]?.toUpperCase();
-  if (meridiem === 'PM' && hour < 12) hour += 12;
-  if (meridiem === 'AM' && hour === 12) hour = 0;
-  return `${String(hour).padStart(2, '0')}:${minute}`;
-};
-
-/**
- * Parse stored availableTimings string into { days, startTime, endTime }.
- */
-const parseAvailableTimings = (timingsStr) => {
-  const str = String(timingsStr || '').trim();
-  if (!str) {
-    return {
-      days: [],
-      startTime: '',
-      endTime: '',
-    };
-  }
-
-  const matchedDays = DAYS_OF_WEEK.filter((day) => new RegExp(`\\b${day}\\b`, 'i').test(str));
-  const timeMatches = str.match(/\d{1,2}:\d{2}(?:\s*(?:AM|PM))?/gi) || [];
-
-  const parsedStart = timeMatches[0] ? parseTimeTo24(timeMatches[0]) : '';
-  const parsedEnd = timeMatches[1] ? parseTimeTo24(timeMatches[1]) : '';
-
-  return {
-    days: matchedDays,
-    startTime: parsedStart || '',
-    endTime: parsedEnd || '',
-  };
-};
-
-/**
- * Format consultation days and time window into a readable availableTimings string.
- */
-const formatAvailableTimings = (days, startTime, endTime) => {
-  const timePart = `${format24To12(startTime)} – ${format24To12(endTime)}`;
-  if (!days || days.length === 0) return timePart;
-  return `${days.join(', ')} • ${timePart}`;
-};
+const EMPTY_SCHEDULE_ROW = () => ({ days: [], startTime: '', endTime: '' });
 
 /**
  * Doctor Profile page styled to match the SmartQueue Stitch design.
  * Uses DoctorLayout, loads/updates via GET/PUT /api/profile, includes read-only email,
- * consultation day/time schedule controls, save feedback, and Logout.
+ * 12-hour AM/PM consultation schedule controls (saved as 24h HH:mm), save feedback, and Logout.
  */
 export default function DoctorProfilePage() {
   const { setUser, logout } = useAuth();
@@ -93,9 +31,7 @@ export default function DoctorProfilePage() {
     qualification: '',
     phone: '',
     email: '',
-    days: [],
-    startTime: '',
-    endTime: '',
+    scheduleRows: [EMPTY_SCHEDULE_ROW()],
   });
   const [staffShortId, setStaffShortId] = useState('000');
 
@@ -108,16 +44,14 @@ export default function DoctorProfilePage() {
   const [saveError, setSaveError] = useState('');
 
   const populateForm = (userData) => {
-    const parsedSchedule = parseAvailableTimings(userData.availableTimings);
+    const parsedRows = parseScheduleRows(userData.availableTimings);
     setFormData({
       name: userData.name || '',
       department: userData.department || '',
       qualification: userData.qualification || '',
       phone: userData.phone || '',
       email: userData.email || '',
-      days: parsedSchedule.days,
-      startTime: parsedSchedule.startTime,
-      endTime: parsedSchedule.endTime,
+      scheduleRows: parsedRows,
     });
     setStaffShortId(userData._id ? String(userData._id).slice(-3).toUpperCase() : '000');
   };
@@ -166,10 +100,10 @@ export default function DoctorProfilePage() {
   }, [formData.name]);
 
   const departmentOptions = useMemo(() => {
-    if (formData.department && !DEPARTMENT_OPTIONS.includes(formData.department)) {
-      return [...DEPARTMENT_OPTIONS, formData.department];
+    if (formData.department && !DEPARTMENTS.includes(formData.department)) {
+      return [...DEPARTMENTS, formData.department];
     }
-    return DEPARTMENT_OPTIONS;
+    return DEPARTMENTS;
   }, [formData.department]);
 
   const handleChange = (field, value) => {
@@ -181,17 +115,59 @@ export default function DoctorProfilePage() {
     if (saveError) setSaveError('');
   };
 
-  const handleDayToggle = (day) => {
-    setFormData((prev) => {
-      const exists = prev.days.includes(day);
-      const updatedDays = exists ? prev.days.filter((d) => d !== day) : [...prev.days, day];
-      // Maintain canonical Mon-Sat order
-      const ordered = DAYS_OF_WEEK.filter((d) => updatedDays.includes(d));
-      return { ...prev, days: ordered };
+  const clearScheduleError = (rowIdx, key) => {
+    setFieldErrors((prev) => {
+      if (!prev.scheduleRows?.[rowIdx]?.[key]) return prev;
+      const updatedRows = { ...(prev.scheduleRows || {}) };
+      updatedRows[rowIdx] = { ...updatedRows[rowIdx], [key]: '' };
+      return { ...prev, scheduleRows: updatedRows };
     });
-    if (fieldErrors.days) {
-      setFieldErrors((prev) => ({ ...prev, days: '' }));
-    }
+  };
+
+  const handleDayToggle = (rowIdx, day) => {
+    setFormData((prev) => {
+      const nextRows = prev.scheduleRows.map((row, idx) => {
+        if (idx !== rowIdx) return row;
+        const exists = row.days.includes(day);
+        const updatedDays = exists ? row.days.filter((d) => d !== day) : [...row.days, day];
+        const ordered = DAYS_OF_WEEK.filter((d) => updatedDays.includes(d));
+        return { ...row, days: ordered };
+      });
+      return { ...prev, scheduleRows: nextRows };
+    });
+    clearScheduleError(rowIdx, 'days');
+    if (saveSuccess) setSaveSuccess('');
+    if (saveError) setSaveError('');
+  };
+
+  const handleRowTimeChange = (rowIdx, field, next24) => {
+    setFormData((prev) => ({
+      ...prev,
+      scheduleRows: prev.scheduleRows.map((row, idx) =>
+        idx === rowIdx ? { ...row, [field]: next24 } : row
+      ),
+    }));
+    clearScheduleError(rowIdx, 'timings');
+    if (saveSuccess) setSaveSuccess('');
+    if (saveError) setSaveError('');
+  };
+
+  const handleAddScheduleRow = () => {
+    setFormData((prev) => ({
+      ...prev,
+      scheduleRows: [...prev.scheduleRows, EMPTY_SCHEDULE_ROW()],
+    }));
+    if (saveSuccess) setSaveSuccess('');
+    if (saveError) setSaveError('');
+  };
+
+  const handleRemoveScheduleRow = (rowIdx) => {
+    if (formData.scheduleRows.length <= 1) return;
+    setFormData((prev) => ({
+      ...prev,
+      scheduleRows: prev.scheduleRows.filter((_, idx) => idx !== rowIdx),
+    }));
+    setFieldErrors((prev) => ({ ...prev, scheduleRows: {} }));
     if (saveSuccess) setSaveSuccess('');
     if (saveError) setSaveError('');
   };
@@ -212,14 +188,24 @@ export default function DoctorProfilePage() {
       }
     }
 
-    if (formData.days.length === 0) {
-      errors.days = 'Select at least one consultation day';
-    }
+    const rowErrors = {};
+    formData.scheduleRows.forEach((row, idx) => {
+      const itemErr = {};
+      if (!row.days || row.days.length === 0) {
+        itemErr.days = 'Select at least one consultation day';
+      }
+      if (!row.startTime || !row.endTime) {
+        itemErr.timings = 'Start and end times are required';
+      } else if (row.startTime >= row.endTime) {
+        itemErr.timings = 'End time must be after start time';
+      }
+      if (Object.keys(itemErr).length > 0) {
+        rowErrors[idx] = itemErr;
+      }
+    });
 
-    if (!formData.startTime || !formData.endTime) {
-      errors.timings = 'Start and end times are required';
-    } else if (formData.startTime >= formData.endTime) {
-      errors.timings = 'End time must be after start time';
+    if (Object.keys(rowErrors).length > 0) {
+      errors.scheduleRows = rowErrors;
     }
 
     setFieldErrors(errors);
@@ -235,11 +221,7 @@ export default function DoctorProfilePage() {
 
     setSaving(true);
     try {
-      const availableTimings = formatAvailableTimings(
-        formData.days,
-        formData.startTime,
-        formData.endTime
-      );
+      const availableTimings = formatScheduleRowsForStorage(formData.scheduleRows);
 
       const { data } = await api.put('/profile', {
         name: formData.name.trim(),
@@ -260,6 +242,11 @@ export default function DoctorProfilePage() {
       setSaving(false);
     }
   };
+
+  const scheduleSummary12h = useMemo(() => {
+    const stored = formatScheduleRowsForStorage(formData.scheduleRows);
+    return formatAvailableTimings12h(stored);
+  }, [formData.scheduleRows]);
 
   const handleLogout = () => {
     logout();
@@ -449,89 +436,120 @@ export default function DoctorProfilePage() {
                 </label>
               </div>
 
-              {/* Available Timings (Day and Time Pickers) */}
+              {/* Available Timings (Day Checkboxes & 12-Hour AM/PM Pickers) */}
               <section
                 aria-label="Available timings"
                 className="flex flex-col gap-gutter-md p-gutter-md rounded bg-surface-container-low border border-outline-variant"
               >
-                <h3 className="font-title text-title-md text-on-surface">Available timings</h3>
-
-                {/* Day Pickers */}
-                <div className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-on-surface-variant">
-                    Consultation days
-                  </span>
-                  <div className="flex flex-wrap gap-gutter-xs">
-                    {DAYS_OF_WEEK.map((day) => {
-                      const checked = formData.days.includes(day);
-                      return (
-                        <label
-                          key={day}
-                          className={`inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border cursor-pointer transition-colors duration-state-change ease-state-change ${
-                            checked
-                              ? 'bg-primary-container/40 border-primary'
-                              : 'bg-surface-container-lowest border-outline-variant'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => handleDayToggle(day)}
-                            className="rounded text-primary focus:ring-primary"
-                          />
-                          <span className="font-label text-label-md text-on-surface">{day}</span>
-                        </label>
-                      );
-                    })}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
+                  <div>
+                    <h3 className="font-title text-title-md text-on-surface">Available timings</h3>
+                    <p className="font-body text-label-md text-on-surface-variant">
+                      Current schedule: {scheduleSummary12h}
+                    </p>
                   </div>
-                  {fieldErrors.days && (
-                    <span className="text-label-md text-error">{fieldErrors.days}</span>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleAddScheduleRow}
+                    className="self-start sm:self-auto inline-flex items-center gap-gutter-xs min-h-[40px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest text-primary border border-primary/40 font-label text-label-md hover:bg-primary-container/20 transition-colors duration-state-change ease-state-change"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      add
+                    </span>
+                    <span>Add schedule row</span>
+                  </button>
                 </div>
 
-                {/* Time Pickers */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-                  <label className="flex flex-col gap-gutter-xs w-full">
-                    <span className="font-label text-label-md text-on-surface-variant">
-                      Start time
-                    </span>
-                    <input
-                      type="time"
-                      value={formData.startTime}
-                      onChange={(e) => {
-                        handleChange('startTime', e.target.value);
-                        if (fieldErrors.timings) {
-                          setFieldErrors((prev) => ({ ...prev, timings: '' }));
-                        }
-                      }}
-                      className={`w-full min-h-[48px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface tabular-nums focus:outline-none ${getInputBorderClass(
-                        fieldErrors.timings
-                      )}`}
-                    />
-                  </label>
+                <div className="flex flex-col gap-gutter-md">
+                  {formData.scheduleRows.map((row, rowIdx) => {
+                    const rowErr = fieldErrors.scheduleRows?.[rowIdx] || {};
+                    const rowPreview = formatTimeRange(row.startTime, row.endTime);
+                    return (
+                      <div
+                        key={`schedule-row-${rowIdx}`}
+                        className="p-gutter-md rounded bg-surface-container-lowest border border-outline-variant flex flex-col gap-gutter-md"
+                      >
+                        <div className="flex items-center justify-between gap-gutter-sm">
+                          <span className="font-label text-label-md text-primary">
+                            {formData.scheduleRows.length > 1
+                              ? `Schedule Slot ${rowIdx + 1} (${rowPreview})`
+                              : `Hours: ${rowPreview}`}
+                          </span>
+                          {formData.scheduleRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveScheduleRow(rowIdx)}
+                              aria-label={`Remove schedule slot ${rowIdx + 1}`}
+                              className="inline-flex items-center gap-1 text-error font-label text-label-sm hover:underline"
+                            >
+                              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                                delete
+                              </span>
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
 
-                  <label className="flex flex-col gap-gutter-xs w-full">
-                    <span className="font-label text-label-md text-on-surface-variant">
-                      End time
-                    </span>
-                    <input
-                      type="time"
-                      value={formData.endTime}
-                      onChange={(e) => {
-                        handleChange('endTime', e.target.value);
-                        if (fieldErrors.timings) {
-                          setFieldErrors((prev) => ({ ...prev, timings: '' }));
-                        }
-                      }}
-                      className={`w-full min-h-[48px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface tabular-nums focus:outline-none ${getInputBorderClass(
-                        fieldErrors.timings
-                      )}`}
-                    />
-                  </label>
+                        {/* Day Pickers */}
+                        <div className="flex flex-col gap-gutter-xs">
+                          <span className="font-label text-label-md text-on-surface-variant">
+                            Consultation days
+                          </span>
+                          <div className="flex flex-wrap gap-gutter-xs">
+                            {DAYS_OF_WEEK.map((day) => {
+                              const checked = row.days.includes(day);
+                              return (
+                                <label
+                                  key={`${rowIdx}-${day}`}
+                                  className={`inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded border cursor-pointer transition-colors duration-state-change ease-state-change ${
+                                    checked
+                                      ? 'bg-primary-container/40 border-primary'
+                                      : 'bg-surface-container-lowest border-outline-variant'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => handleDayToggle(rowIdx, day)}
+                                    className="rounded text-primary focus:ring-primary"
+                                  />
+                                  <span className="font-label text-label-md text-on-surface">{day}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                          {rowErr.days && (
+                            <span className="text-label-md text-error">{rowErr.days}</span>
+                          )}
+                        </div>
+
+                        {/* 12-Hour Time Pickers */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+                          <TimePicker12h
+                            idPrefix={`schedule-${rowIdx}-start`}
+                            label="Start time"
+                            value={row.startTime}
+                            hasError={Boolean(rowErr.timings)}
+                            onChange={(next24) => handleRowTimeChange(rowIdx, 'startTime', next24)}
+                          />
+
+                          <TimePicker12h
+                            idPrefix={`schedule-${rowIdx}-end`}
+                            label="End time"
+                            value={row.endTime}
+                            hasError={Boolean(rowErr.timings)}
+                            onChange={(next24) => handleRowTimeChange(rowIdx, 'endTime', next24)}
+                          />
+                        </div>
+                        {rowErr.timings && (
+                          <span role="alert" className="text-label-md text-error">
+                            {rowErr.timings}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                {fieldErrors.timings && (
-                  <span className="text-label-md text-error">{fieldErrors.timings}</span>
-                )}
               </section>
 
               {/* Save Error Toast */}

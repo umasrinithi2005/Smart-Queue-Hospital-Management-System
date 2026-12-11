@@ -3,11 +3,14 @@ import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import { formatDisplayDate } from '../utils/dateUtils';
+import { formatDateTimeTo12h } from '../utils/time';
 
 /**
- * Helper to derive a consistent YYYY-MM-DD date string from a report.
+ * Helper to derive a consistent YYYY-MM-DD appointment date string from a report.
  */
 const getReportDate = (report) => {
+  if (report?.token?.appointmentDate) return report.token.appointmentDate;
   if (report?.token?.date) return report.token.date;
   if (report?.createdAt) return String(report.createdAt).slice(0, 10);
   return '';
@@ -313,7 +316,12 @@ export default function PatientReportsPage() {
                       <p className="font-label text-label-md text-primary">{department}</p>
                     </div>
                     <span className="font-label text-label-md text-on-surface-variant tabular-nums">
-                      {reportDate || 'N/A'}
+                      {reportDate
+                        ? `Appointment Date: ${formatDisplayDate(reportDate)} (${reportDate})`
+                        : 'Appointment Date: Not set'}
+                      {report.createdAt
+                        ? ` • ${formatDateTimeTo12h(report.createdAt)}`
+                        : ''}
                     </span>
                   </header>
 
@@ -373,8 +381,14 @@ export default function PatientReportsPage() {
                   {selectedReport.doctor?.name || 'Doctor'} •{' '}
                   {selectedReport.token?.department ||
                     selectedReport.doctor?.department ||
-                    'General'}{' '}
-                  • {getReportDate(selectedReport) || 'N/A'}
+                    '—'}{' '}
+                  • Appointment Date:{' '}
+                  {getReportDate(selectedReport)
+                    ? `${formatDisplayDate(getReportDate(selectedReport))} (${getReportDate(selectedReport)})`
+                    : 'Not set'}
+                  {selectedReport.createdAt
+                    ? ` • ${formatDateTimeTo12h(selectedReport.createdAt)}`
+                    : ''}
                 </p>
               </div>
               <button

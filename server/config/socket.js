@@ -21,18 +21,24 @@ const initSocket = (httpServer) => {
   io.on('connection', (socket) => {
     console.log(`Socket connected: ${socket.id}`);
 
-    // Join room named by doctorId
+    // Join room named by doctorId and optional date (doctor:<doctorId>:<date>)
     socket.on('queue:join', (payload) => {
       const doctorId = typeof payload === 'object' && payload !== null ? payload.doctorId : payload;
-      if (doctorId) {
+      const date = typeof payload === 'object' && payload !== null ? payload.date : null;
+      if (doctorId && date) {
+        socket.join(`doctor:${doctorId}:${date}`);
+      } else if (doctorId) {
         socket.join(String(doctorId));
       }
     });
 
-    // Leave room named by doctorId
+    // Leave room named by doctorId and optional date
     socket.on('queue:leave', (payload) => {
       const doctorId = typeof payload === 'object' && payload !== null ? payload.doctorId : payload;
-      if (doctorId) {
+      const date = typeof payload === 'object' && payload !== null ? payload.date : null;
+      if (doctorId && date) {
+        socket.leave(`doctor:${doctorId}:${date}`);
+      } else if (doctorId) {
         socket.leave(String(doctorId));
       }
     });

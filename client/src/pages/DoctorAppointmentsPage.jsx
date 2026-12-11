@@ -3,6 +3,8 @@ import DoctorLayout from '../components/DoctorLayout';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import socket from '../services/socket';
+import { formatDisplayDate, getLocalTodayDateString } from '../utils/dateUtils';
+import { formatDateTimeTo12h } from '../utils/time';
 
 const STATUS_BADGE_CLASSES = {
   Completed: 'bg-success-container text-on-success-container',
@@ -11,32 +13,16 @@ const STATUS_BADGE_CLASSES = {
   Cancelled: 'bg-error-container text-on-error-container',
 };
 
-const formatTokenTime = (isoDate) => {
-  if (!isoDate) return '—';
-  const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return '—';
-  return parsed.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-};
-
-const getFormattedToday = () =>
-  new Date().toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-
 /**
  * Doctor Appointments page styled to match the SmartQueue Stitch design.
- * Loads today's patients from GET /api/doctor/appointments, allows calling next
- * or marking completed, and updates live via Socket.IO "queue:update".
+ * Includes a date selector defaulting to today, loads appointments for the selected date,
+ * restricts "Call next" and "Mark completed" to today's date, and updates live via Socket.IO.
  */
 export default function DoctorAppointmentsPage() {
   const { user } = useAuth();
 
-  const [todayLabel] = useState(getFormattedToday);
+  const [todayStr] = useState(getLocalTodayDateString);
+  const [selectedDate, setSelectedDate] = useState(getLocalTodayDateString);
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -44,68 +30,84 @@ export default function DoctorAppointmentsPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState('');
 
+  const isTodaySelected = selectedDate === todayStr;
+  const selectedDateLabel = useMemo(() => formatDisplayDate(selectedDate), [selectedDate]);
+
   const doctorDisplayName = useMemo(() => {
     if (!user?.name) return 'Doctor';
     return /^dr\.?\s/i.test(user.name) ? user.name : `Dr. ${user.name}`;
   }, [user]);
 
-  const fetchAppointments = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) {
-      setLoading(true);
-      setLoadError('');
-    }
-    try {
-      const { data } = await api.get('/doctor/appointments');
-      setAppointments(data.appointments || []);
-    } catch (err) {
+  const fetchAppointments = useCallback(
+    async ({ silent = false, date = selectedDate } = {}) => {
       if (!silent) {
-        setLoadError(
-          err.response?.data?.message || 'Unable to load today’s appointments. Please try again.'
-        );
+        setLoading(true);
+        setLoadError('');
       }
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
+      try {
+        const { data } = await api.get('/doctor/appointments', {
+          params: { date, today: todayStr },
+        });
+        setAppointments(data.appointments || []);
+      } catch (err) {
+        const message =
+          err.response?.data?.message || 'Unable to load appointments. Please try again.';
+        console.error('Supabase appointments fetch error:', message, err);
+        if (!silent) {
+          setLoadError(message);
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [selectedDate, todayStr]
+  );
 
-  // Initial load
+  // Load whenever selectedDate changes
   useEffect(() => {
     let active = true;
 
-    const loadInitial = async () => {
+    const loadForDate = async () => {
       try {
-        const { data } = await api.get('/doctor/appointments');
+        const { data } = await api.get('/doctor/appointments', {
+          params: { date: selectedDate, today: todayStr },
+        });
         if (!active) return;
         setAppointments(data.appointments || []);
         setLoadError('');
       } catch (err) {
         if (!active) return;
-        setLoadError(
-          err.response?.data?.message || 'Unable to load today’s appointments. Please try again.'
-        );
+        const message =
+          err.response?.data?.message || 'Unable to load appointments. Please try again.';
+        console.error('Supabase appointments fetch error:', message, err);
+        setLoadError(message);
       } finally {
         if (active) setLoading(false);
       }
     };
 
-    loadInitial();
+    loadForDate();
     return () => {
       active = false;
     };
-  }, []);
+  }, [selectedDate, todayStr]);
 
-  // Subscribe to Socket.IO room for this doctor to refresh live on bookings/cancellations
+  // Subscribe to Socket.IO live queue updates filtered by doctor and today's date
   useEffect(() => {
     const doctorId = user?._id;
     if (!doctorId) return undefined;
 
     const handleConnect = () => {
-      socket.emit('queue:join', doctorId);
+      socket.emit('queue:join', { doctorId, date: todayStr });
     };
 
     const handleQueueUpdate = (payload) => {
-      if (String(payload?.doctorId) === String(doctorId)) {
-        fetchAppointments({ silent: true });
+      if (
+        String(payload?.doctorId) === String(doctorId) &&
+        payload?.date === todayStr &&
+        selectedDate === todayStr
+      ) {
+        fetchAppointments({ silent: true, date: todayStr });
       }
     };
 
@@ -115,17 +117,17 @@ export default function DoctorAppointmentsPage() {
     if (!socket.connected) {
       socket.connect();
     } else {
-      socket.emit('queue:join', doctorId);
+      socket.emit('queue:join', { doctorId, date: todayStr });
     }
 
     return () => {
       socket.off('connect', handleConnect);
       socket.off('queue:update', handleQueueUpdate);
       if (socket.connected) {
-        socket.emit('queue:leave', doctorId);
+        socket.emit('queue:leave', { doctorId, date: todayStr });
       }
     };
-  }, [user?._id, fetchAppointments]);
+  }, [user?._id, todayStr, selectedDate, fetchAppointments]);
 
   const currentToken = useMemo(
     () => appointments.find((t) => t.status === 'In Progress') || null,
@@ -139,12 +141,21 @@ export default function DoctorAppointmentsPage() {
 
   const nextToken = waitingTokens[0] || null;
 
+  const handleDateChange = (nextDate) => {
+    if (!nextDate || nextDate === selectedDate) return;
+    setSelectedDate(nextDate);
+    setLoading(true);
+    setLoadError('');
+    setActionError('');
+  };
+
   const handleCallNext = async () => {
+    if (!isTodaySelected) return;
     setActionError('');
     setActionLoading(true);
     try {
-      await api.patch('/doctor/call-next');
-      await fetchAppointments({ silent: true });
+      await api.patch('/doctor/call-next', { date: selectedDate, today: todayStr });
+      await fetchAppointments({ silent: true, date: todayStr });
     } catch (err) {
       setActionError(err.response?.data?.message || 'Unable to call next patient.');
     } finally {
@@ -153,12 +164,12 @@ export default function DoctorAppointmentsPage() {
   };
 
   const handleMarkCompleted = async () => {
-    if (!currentToken) return;
+    if (!currentToken || !isTodaySelected) return;
     setActionError('');
     setActionLoading(true);
     try {
-      await api.patch(`/doctor/complete/${currentToken._id}`);
-      await fetchAppointments({ silent: true });
+      await api.patch(`/doctor/complete/${currentToken._id}`, { today: todayStr });
+      await fetchAppointments({ silent: true, date: todayStr });
     } catch (err) {
       setActionError(err.response?.data?.message || 'Unable to mark consultation completed.');
     } finally {
@@ -168,15 +179,39 @@ export default function DoctorAppointmentsPage() {
 
   return (
     <DoctorLayout>
-      {/* Top Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-gutter-sm">
+      {/* Top Header with Date Selector */}
+      <header className="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
         <div className="flex flex-col gap-gutter-xs">
           <h1 className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance">
-            Today&apos;s queue for {doctorDisplayName}
+            {isTodaySelected
+              ? `Today's queue for ${doctorDisplayName}`
+              : `Appointments for ${doctorDisplayName}`}
           </h1>
           <p className="font-body text-body-lg text-on-surface-variant tabular-nums">
-            {user?.department || 'Department not set'} • {todayLabel}
+            {user?.department || 'Department not set'} • {selectedDateLabel}
           </p>
+        </div>
+
+        <div className="flex items-end gap-gutter-sm">
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-on-surface">Appointment Date</span>
+            <input
+              id="doctor-date-filter"
+              type="date"
+              value={selectedDate}
+              onChange={(e) => handleDateChange(e.target.value)}
+              className="min-h-[48px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest border border-outline-variant text-body-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
+            />
+          </label>
+          {!isTodaySelected && (
+            <button
+              type="button"
+              onClick={() => handleDateChange(todayStr)}
+              className="min-h-[48px] px-gutter-md py-gutter-xs rounded bg-primary-container text-on-primary-container font-label text-label-md hover:opacity-90 transition-colors duration-state-change ease-state-change"
+            >
+              Today
+            </button>
+          )}
         </div>
       </header>
 
@@ -226,7 +261,7 @@ export default function DoctorAppointmentsPage() {
               </h2>
               <p id="current-patient-name" className="font-title text-title-lg text-on-surface">
                 {currentToken
-                  ? `${currentToken.patient?.name || 'Patient'} • ${formatTokenTime(
+                  ? `${currentToken.patient?.name || 'Patient'} • ${formatDateTimeTo12h(
                       currentToken.createdAt
                     )}`
                   : nextToken
@@ -258,32 +293,44 @@ export default function DoctorAppointmentsPage() {
             )}
           </div>
 
-          <footer className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-md pt-gutter-sm border-t border-outline-variant">
-            <button
-              id="btn-call-next"
-              type="button"
-              onClick={handleCallNext}
-              disabled={actionLoading || Boolean(currentToken) || waitingTokens.length === 0}
-              className="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <span className="material-symbols-outlined" aria-hidden="true">
-                campaign
-              </span>
-              <span>Call next</span>
-            </button>
+          <footer className="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-outline-variant">
+            {!isTodaySelected && (
+              <p className="font-label text-label-md text-on-surface-variant">
+                Call next and Mark completed work only for today&apos;s date ({formatDisplayDate(todayStr)}).
+              </p>
+            )}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-md">
+              <button
+                id="btn-call-next"
+                type="button"
+                onClick={handleCallNext}
+                disabled={
+                  !isTodaySelected ||
+                  actionLoading ||
+                  Boolean(currentToken) ||
+                  waitingTokens.length === 0
+                }
+                className="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  campaign
+                </span>
+                <span>Call next</span>
+              </button>
 
-            <button
-              id="btn-mark-completed"
-              type="button"
-              onClick={handleMarkCompleted}
-              disabled={actionLoading || !currentToken}
-              className="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-lg hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <span className="material-symbols-outlined" aria-hidden="true">
-                check_circle
-              </span>
-              <span>Mark completed</span>
-            </button>
+              <button
+                id="btn-mark-completed"
+                type="button"
+                onClick={handleMarkCompleted}
+                disabled={!isTodaySelected || actionLoading || !currentToken}
+                className="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-lg hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">
+                  check_circle
+                </span>
+                <span>Mark completed</span>
+              </button>
+            </div>
           </footer>
         </article>
 
@@ -312,10 +359,10 @@ export default function DoctorAppointmentsPage() {
         </article>
       </section>
 
-      {/* Today's Patients Table */}
+      {/* Selected Date Patients Table */}
       <section aria-labelledby="patients-table-heading" className="flex flex-col gap-gutter-md">
         <h2 id="patients-table-heading" className="font-headline text-headline-md text-on-surface">
-          Today&apos;s Patients
+          {isTodaySelected ? "Today's Patients" : `Patients for ${selectedDateLabel}`}
         </h2>
 
         {loading && (
@@ -351,9 +398,11 @@ export default function DoctorAppointmentsPage() {
             <span className="material-symbols-outlined text-3xl text-outline" aria-hidden="true">
               event_busy
             </span>
-            <h3 className="font-title text-title-md text-on-surface">No patients in queue yet</h3>
+            <h3 className="font-title text-title-md text-on-surface">No patients for this date</h3>
             <p className="font-body text-body-md text-on-surface-variant">
-              New patient bookings for today will appear here automatically in real time.
+              {isTodaySelected
+                ? 'New patient bookings for today will appear here automatically in real time.'
+                : `No appointments booked for ${selectedDateLabel}.`}
             </p>
           </div>
         )}
@@ -427,7 +476,7 @@ export default function DoctorAppointmentsPage() {
                         {appt.patient?.name || 'Patient'}
                       </td>
                       <td className="px-gutter-lg py-gutter-md font-body text-body-md text-on-surface-variant tabular-nums whitespace-nowrap">
-                        {formatTokenTime(appt.createdAt)}
+                        {formatDateTimeTo12h(appt.createdAt)}
                       </td>
                       <td className="px-gutter-lg py-gutter-md whitespace-nowrap">
                         <span

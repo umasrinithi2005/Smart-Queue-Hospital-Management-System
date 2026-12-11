@@ -2,17 +2,11 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import PasswordInput from '../components/PasswordInput';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
+import { DEPARTMENTS } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const DEPARTMENT_OPTIONS = [
-  'General Medicine',
-  'Cardiology',
-  'Orthopedics',
-  'Pediatrics',
-];
 
 /**
  * Doctor Login & Register page styled to match the SmartQueue Stitch design.
@@ -394,7 +388,7 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
                   )}`}
                 >
                   <option value="">Select department</option>
-                  {DEPARTMENT_OPTIONS.map((dept) => (
+                  {DEPARTMENTS.map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>
@@ -428,7 +422,7 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
                   type="text"
                   value={registerData.availableTimings}
                   onChange={(e) => handleRegisterChange('availableTimings', e.target.value)}
-                  placeholder="Enter consultation days & hours"
+                  placeholder="e.g. Mon, Wed, Fri • 9:00 AM - 1:00 PM"
                   aria-invalid={Boolean(registerErrors.availableTimings)}
                   className={`w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface placeholder:text-outline focus:outline-none transition-colors duration-state-change ease-state-change ${getInputBorderClass(
                     registerErrors.availableTimings
