@@ -5,10 +5,13 @@ const { Server } = require('socket.io');
  * Clients join a doctor's queue room via "queue:join" to receive "queue:update" events.
  */
 const initSocket = (httpServer) => {
-  const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const allowedOrigins = [
+    ...(process.env.CLIENT_URL || 'http://localhost:5173')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    process.env.RENDER_EXTERNAL_URL,
+  ].filter(Boolean);
 
   const io = new Server(httpServer, {
     cors: {

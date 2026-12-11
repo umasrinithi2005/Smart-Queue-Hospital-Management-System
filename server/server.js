@@ -1,4 +1,6 @@
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
@@ -29,10 +31,13 @@ const io = initSocket(httpServer);
 app.set('io', io);
 
 // Core middleware
-const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+const allowedOrigins = [
+  ...(process.env.CLIENT_URL || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  process.env.RENDER_EXTERNAL_URL,
+].filter(Boolean);
 
 app.use(
   cors({
@@ -53,10 +58,26 @@ app.use('/api/doctor', doctorRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/profile', profileRoutes);
 
-// Root endpoint
-app.get('/', (req, res) => {
-  res.json({ message: 'Welcome to SmartQueue API' });
-});
+// Serve built React frontend in single-service production deployments (e.g. Render)
+const clientDistPath = path.resolve(__dirname, '../client/dist');
+const clientIndexPath = path.join(clientDistPath, 'index.html');
+
+if (fs.existsSync(clientIndexPath)) {
+  app.use(express.static(clientDistPath));
+
+  // SPA fallback for all non-API GET routes (Express 5 safe)
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/api')) {
+      return res.sendFile(clientIndexPath);
+    }
+    return next();
+  });
+} else {
+  // Root endpoint when backend runs standalone without built frontend
+  app.get('/', (req, res) => {
+    res.json({ message: 'Welcome to SmartQueue API' });
+  });
+}
 
 // Error handling middleware
 app.use(notFound);
