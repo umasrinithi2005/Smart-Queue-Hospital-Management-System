@@ -407,8 +407,7 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
                   value={registerData.password}
                   onChange={(e) => handleRegisterChange('password', e.target.value)}
                   placeholder="Create a strong password"
-                  autoComplete="off"
-                  disablePasswordManager
+                  autoComplete="new-password"
                   error={registerErrors.password}
                   compact
                 />
@@ -421,8 +420,7 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
                 value={registerData.confirmPassword}
                 onChange={(e) => handleRegisterChange('confirmPassword', e.target.value)}
                 placeholder="Re-enter your password"
-                autoComplete="off"
-                disablePasswordManager
+                autoComplete="new-password"
                 error={registerErrors.confirmPassword}
                 hint={confirmPasswordHint}
                 compact

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 
 /**
- * Password input with a reliable inline-SVG show/hide visibility toggle
- * and visible-only Copy / Cut / Paste fallback actions for mobile browsers.
+ * Password input with an inline-SVG show/hide visibility toggle.
+ * Mounts separate keyed <input> nodes for hidden (type="password") and visible (type="text")
+ * so Chromium/Android Chrome resets password-field heuristics and enables Copy/Cut when visible.
  */
 export default function PasswordInput({
   id,
@@ -12,151 +13,101 @@ export default function PasswordInput({
   onChange,
   placeholder = 'Enter password',
   autoComplete = 'current-password',
-  disablePasswordManager = false,
   error = '',
   hint = null,
   compact = false,
 }) {
   const [visible, setVisible] = useState(false);
-  const [clipboardStatus, setClipboardStatus] = useState(null);
   const inputRef = useRef(null);
-  const timerRef = useRef(null);
+  const selectionSnapshotRef = useRef(null);
+  const reactUid = useId().replace(/:/g, '');
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
+  const sanitizedBase = String(id || reactUid)
+    .replace(/password/gi, 'entry')
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+  const visibleId = `${sanitizedBase || 'field'}-visible-${reactUid}`;
+  const visibleName = `${sanitizedBase || 'field'}_visible_${reactUid}`;
+  const activeInputId = visible ? visibleId : id;
 
-  const showTimedStatus = (text, tone = 'success', durationMs = 2000) => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
-    setClipboardStatus({ text, tone });
-    timerRef.current = setTimeout(() => {
-      setClipboardStatus(null);
-      timerRef.current = null;
-    }, durationMs);
-  };
+  useLayoutEffect(() => {
+    const snap = selectionSnapshotRef.current;
+    if (!snap) return;
+    selectionSnapshotRef.current = null;
 
-  const emitChange = (nextValue) => {
-    if (typeof onChange === 'function') {
-      onChange({
-        target: { value: nextValue },
-        currentTarget: { value: nextValue },
-      });
-    }
-  };
+    const el = inputRef.current;
+    if (!el || !snap.hadFocus) return;
 
-  const copyTextToClipboard = async (textToCopy) => {
-    const str = String(textToCopy ?? '');
-    if (!str) return false;
-
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    el.focus({ preventScroll: true });
+    if (typeof snap.start === 'number' && typeof snap.end === 'number') {
       try {
-        await navigator.clipboard.writeText(str);
-        return true;
+        el.setSelectionRange(snap.start, snap.end);
       } catch {
-        // Fall back to document.execCommand('copy') below
+        // Ignore if input does not support selection ranges
       }
     }
-
-    try {
-      const el = inputRef.current;
-      if (!el) return false;
-      el.focus();
-      el.select();
-      if (typeof el.setSelectionRange === 'function') {
-        el.setSelectionRange(0, str.length);
-      }
-      return Boolean(document.execCommand && document.execCommand('copy'));
-    } catch {
-      return false;
-    }
-  };
+  }, [visible]);
 
   const handleToggleVisibility = () => {
-    setVisible((prev) => {
-      if (prev) {
-        setClipboardStatus(null);
-        if (timerRef.current) {
-          clearTimeout(timerRef.current);
-          timerRef.current = null;
-        }
-      }
-      return !prev;
-    });
-  };
-
-  const handleCopy = async () => {
-    if (!value) return;
-    const copied = await copyTextToClipboard(value);
-    if (copied) {
-      showTimedStatus('Copied', 'success', 2000);
+    const el = inputRef.current;
+    if (el) {
+      selectionSnapshotRef.current = {
+        hadFocus: document.activeElement === el,
+        start: el.selectionStart,
+        end: el.selectionEnd,
+      };
     }
-  };
-
-  const handleCut = async () => {
-    if (!value) return;
-    const copied = await copyTextToClipboard(value);
-    emitChange('');
-    if (copied) {
-      showTimedStatus('Copied', 'success', 2000);
-    }
-  };
-
-  const handlePaste = async () => {
-    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      showTimedStatus('Long-press the field and choose Paste', 'hint', 4000);
-      inputRef.current?.focus();
-      return;
-    }
-
-    try {
-      const pastedText = await navigator.clipboard.readText();
-      emitChange(String(pastedText ?? ''));
-      setClipboardStatus(null);
-    } catch {
-      showTimedStatus('Long-press the field and choose Paste', 'hint', 4000);
-      inputRef.current?.focus();
-    }
+    setVisible((prev) => !prev);
   };
 
   const borderClass = error
     ? 'border-error focus:border-error focus:ring-2 focus:ring-error/20'
     : 'border-outline-variant focus:border-primary focus:ring-2 focus:ring-primary/20';
 
-  const useAntiPasswordAttrs = disablePasswordManager || autoComplete === 'off';
-  const labelLower = String(label || 'password').toLowerCase();
-  const actionBtnClass =
-    'inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded border border-primary/40 bg-surface-container-lowest text-primary font-label text-label-sm hover:bg-primary-container/25 hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors';
+  const inputClassName = `w-full min-h-[52px] pl-gutter-md pr-12 py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface placeholder:text-outline focus:outline-none transition-colors duration-state-change ease-state-change ${borderClass}`;
 
   return (
     <div className={`flex flex-col ${compact ? 'gap-gutter-xs' : 'gap-gutter-sm'} w-full`}>
-      <label htmlFor={id} className="font-label text-label-lg text-on-surface">
+      <label htmlFor={activeInputId} className="font-label text-label-lg text-on-surface">
         {label}
       </label>
       <div className="relative flex items-center">
-        <input
-          ref={inputRef}
-          id={id}
-          name={name || id}
-          type={visible ? 'text' : 'password'}
-          value={value}
-          onChange={onChange}
-          placeholder={placeholder}
-          autoComplete={autoComplete}
-          autoCorrect={useAntiPasswordAttrs ? 'off' : undefined}
-          autoCapitalize={useAntiPasswordAttrs ? 'off' : undefined}
-          spellCheck={useAntiPasswordAttrs ? false : undefined}
-          data-lpignore={useAntiPasswordAttrs ? 'true' : undefined}
-          aria-invalid={Boolean(error)}
-          className={`w-full min-h-[52px] pl-gutter-md pr-12 py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface placeholder:text-outline select-text focus:outline-none transition-colors duration-state-change ease-state-change ${borderClass}`}
-        />
+        {visible ? (
+          <input
+            key="visible-text"
+            ref={inputRef}
+            id={visibleId}
+            name={visibleName}
+            type="text"
+            value={value}
+            onChange={onChange}
+            placeholder={placeholder}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            data-lpignore="true"
+            data-form-type="other"
+            aria-invalid={Boolean(error)}
+            className={inputClassName}
+          />
+        ) : (
+          <input
+            key="hidden-password"
+            ref={inputRef}
+            id={id}
+            name={name || id}
+            type="password"
+            value={value}
+            onChange={onChange}
+            placeholder={placeholder}
+            autoComplete={autoComplete}
+            aria-invalid={Boolean(error)}
+            className={inputClassName}
+          />
+        )}
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleToggleVisibility}
           aria-label={visible ? 'Hide password' : 'Show password'}
           aria-pressed={visible}
@@ -198,47 +149,6 @@ export default function PasswordInput({
           )}
         </button>
       </div>
-
-      {visible && (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <button
-            type="button"
-            onClick={handleCopy}
-            aria-label={`Copy ${labelLower}`}
-            className={actionBtnClass}
-          >
-            Copy
-          </button>
-          <button
-            type="button"
-            onClick={handleCut}
-            aria-label={`Cut ${labelLower}`}
-            className={actionBtnClass}
-          >
-            Cut
-          </button>
-          <button
-            type="button"
-            onClick={handlePaste}
-            aria-label={`Paste ${labelLower}`}
-            className={actionBtnClass}
-          >
-            Paste
-          </button>
-          {clipboardStatus && (
-            <span
-              role="status"
-              className={`text-label-sm font-medium ${
-                clipboardStatus.tone === 'success'
-                  ? 'text-primary'
-                  : 'text-on-surface-variant'
-              }`}
-            >
-              {clipboardStatus.text}
-            </span>
-          )}
-        </div>
-      )}
 
       {error ? (
         <span className="text-label-md text-error">{error}</span>
