@@ -108,6 +108,8 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
 
     if (!password) {
       errors.password = 'Password is required';
+    } else if (password.length < 6) {
+      errors.password = 'Password must be at least 6 characters';
     } else if (!evaluatePasswordStrength(password).isStrong) {
       errors.password =
         'Use a strong password (8+ chars with uppercase, lowercase, number, and symbol)';
@@ -190,6 +192,13 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
     hasError
       ? 'border-error focus:border-error focus:ring-2 focus:ring-error/20'
       : 'border-outline-variant focus:border-primary focus:ring-2 focus:ring-primary/20';
+
+  const confirmPasswordHint =
+    registerData.confirmPassword.length > 0
+      ? registerData.password === registerData.confirmPassword
+        ? { text: 'Passwords match', tone: 'success' }
+        : { text: 'Passwords do not match', tone: 'error' }
+      : null;
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-surface text-on-surface px-gutter-md py-gutter-xl">
@@ -413,6 +422,7 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
                 placeholder="Re-enter your password"
                 autoComplete="new-password"
                 error={registerErrors.confirmPassword}
+                hint={confirmPasswordHint}
                 compact
               />
 

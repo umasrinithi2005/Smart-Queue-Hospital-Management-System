@@ -5,12 +5,14 @@ import { useState } from 'react';
  */
 export default function PasswordInput({
   id,
+  name,
   label,
   value,
   onChange,
   placeholder = 'Enter password',
   autoComplete = 'current-password',
   error = '',
+  hint = null,
   compact = false,
 }) {
   const [visible, setVisible] = useState(false);
@@ -27,13 +29,14 @@ export default function PasswordInput({
       <div className="relative flex items-center">
         <input
           id={id}
+          name={name || id}
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={onChange}
           placeholder={placeholder}
           autoComplete={autoComplete}
           aria-invalid={Boolean(error)}
-          className={`w-full min-h-[52px] pl-gutter-md pr-12 py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface placeholder:text-outline focus:outline-none transition-colors duration-state-change ease-state-change ${borderClass}`}
+          className={`w-full min-h-[52px] pl-gutter-md pr-12 py-gutter-sm rounded bg-surface-container-lowest border text-body-lg text-on-surface placeholder:text-outline select-text focus:outline-none transition-colors duration-state-change ease-state-change ${borderClass}`}
         />
         <button
           type="button"
@@ -41,7 +44,7 @@ export default function PasswordInput({
           aria-label={visible ? 'Hide password' : 'Show password'}
           aria-pressed={visible}
           title={visible ? 'Hide password' : 'Show password'}
-          className="absolute right-gutter-xs z-10 inline-flex items-center justify-center w-10 h-10 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors"
+          className="absolute right-1 z-10 inline-flex items-center justify-center min-w-[40px] min-h-[40px] w-10 h-10 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors"
         >
           {visible ? (
             <svg
@@ -78,7 +81,19 @@ export default function PasswordInput({
           )}
         </button>
       </div>
-      {error && <span className="text-label-md text-error">{error}</span>}
+      {error ? (
+        <span className="text-label-md text-error">{error}</span>
+      ) : (
+        hint && (
+          <span
+            className={`text-label-sm ${
+              hint.tone === 'success' ? 'text-success' : 'text-error'
+            }`}
+          >
+            {hint.text}
+          </span>
+        )
+      )}
     </div>
   );
 }
