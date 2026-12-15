@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import Logo from './Logo';
 
 const DOCTOR_NAV_ITEMS = [
   { label: 'Appointments', to: '/doctor/appointments', icon: 'event_note' },
@@ -33,13 +34,11 @@ export default function DoctorLayout({ children }) {
       {/* Mobile Top Bar */}
       <header className="lg:hidden sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant">
         <div className="px-gutter-md h-16 flex items-center justify-between gap-gutter-md">
-          <Link to="/doctor/appointments" className="flex items-center gap-gutter-sm">
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded bg-primary text-on-primary">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                local_hospital
-              </span>
-            </span>
-            <span className="font-headline text-title-lg text-on-surface">SmartQueue</span>
+          <Link
+            to="/doctor/appointments"
+            className="inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
+          >
+            <Logo size="sm" showText />
           </Link>
           <button
             type="button"
@@ -96,16 +95,9 @@ export default function DoctorLayout({ children }) {
         <div className="flex flex-col gap-gutter-xl">
           <Link
             to="/doctor/appointments"
-            className="flex items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
+            className="inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
           >
-            <span className="inline-flex items-center justify-center w-10 h-10 rounded bg-primary text-on-primary">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                local_hospital
-              </span>
-            </span>
-            <span className="font-headline text-title-lg text-on-surface tracking-tight">
-              SmartQueue
-            </span>
+            <Logo size="md" showText />
           </Link>
 
           <nav aria-label="Doctor navigation" className="flex flex-col gap-gutter-xs">

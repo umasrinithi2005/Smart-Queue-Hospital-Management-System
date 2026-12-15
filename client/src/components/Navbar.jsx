@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getInitials } from '../utils/getInitials';
+import Logo from './Logo';
 
 const NAV_ITEMS = [
   { label: 'Home', to: '/', end: true },
@@ -41,16 +42,9 @@ export default function Navbar() {
         {/* SmartQueue Logo */}
         <Link
           to="/"
-          className="flex items-center gap-gutter-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
+          className="inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
         >
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded bg-primary text-on-primary">
-            <span className="material-symbols-outlined" aria-hidden="true">
-              local_hospital
-            </span>
-          </span>
-          <span className="font-headline text-title-lg text-on-surface tracking-tight">
-            SmartQueue
-          </span>
+          <Logo size="md" showText />
         </Link>
 
         {/* Desktop Menu */}

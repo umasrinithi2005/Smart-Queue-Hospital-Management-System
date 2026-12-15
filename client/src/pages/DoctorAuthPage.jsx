@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import Logo from '../components/Logo';
 import PasswordInput from '../components/PasswordInput';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import { DEPARTMENTS } from '../constants/departments';
@@ -208,16 +209,10 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
       <main className="w-full max-w-md flex flex-col items-center gap-gutter-lg">
         {/* Brand Header & Doctor Portal Label */}
         <header className="flex flex-col items-center text-center gap-gutter-sm">
-          <div className="flex items-center gap-gutter-sm">
-            <span className="inline-flex items-center justify-center w-12 h-12 rounded bg-primary text-on-primary">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                local_hospital
-              </span>
-            </span>
-            <span className="font-headline text-headline-md text-on-surface tracking-tight">
-              SmartQueue
-            </span>
-          </div>
+          <Logo size="lg" showText />
+          <p className="font-body text-body-md text-on-surface-variant text-pretty">
+            Book your hospital token online
+          </p>
           <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-md">
             <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
               stethoscope

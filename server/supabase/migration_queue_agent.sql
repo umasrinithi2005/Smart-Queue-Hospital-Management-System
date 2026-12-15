@@ -161,3 +161,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.get_doctor_queue_status(UUID, DATE) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_doctor_queue_status(UUID, DATE) TO authenticated, service_role;
+
+-- Refresh PostgREST schema cache so RPCs are immediately callable
+NOTIFY pgrst, 'reload schema';

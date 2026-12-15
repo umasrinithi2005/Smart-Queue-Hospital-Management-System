@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { sendQueueAgentMessage } from '../services/queueAgent';
 import { formatDisplayDate } from '../utils/dateUtils';
-import { getInitials } from '../utils/getInitials';
 
 const QUICK_CHIPS = [
   'Book a token',
@@ -32,20 +31,25 @@ function cleanMarkdownArtifacts(text) {
     .replace(/\|/g, ' ');
 }
 
+function splitMarkdownTableCells(rawLine) {
+  let line = String(rawLine || '').trim();
+  if (!line.includes('|')) return [];
+  if (line.startsWith('|')) line = line.slice(1);
+  if (line.endsWith('|')) line = line.slice(0, -1);
+  return line.split('|').map((cell) => cell.trim());
+}
+
+function isTableRowLine(rawLine) {
+  const line = String(rawLine || '').trim();
+  if (!line.includes('|')) return false;
+  if (MARKDOWN_TABLE_SEPARATOR_REGEX.test(line)) return true;
+  return splitMarkdownTableCells(line).length >= 2;
+}
+
 function sanitizeLineForUi(rawLine) {
   let line = String(rawLine || '').replace(/^\s*#{1,6}\s+/, '');
   line = line.replace(/^\s*[-*•]\s+/, '');
-
-  // If the model accidentally emitted a markdown table row with pipes, format cells cleanly.
-  if (line.includes('|')) {
-    const cells = line
-      .split('|')
-      .map((cell) => cell.trim())
-      .filter(Boolean);
-    line = cells.join(' · ');
-  }
-
-  return line.replace(/\s*---+\s*/g, ' ').trimEnd();
+  return line.replace(/\|/g, ' ').replace(/\s*---+\s*/g, ' ').trimEnd();
 }
 
 function renderInlineMarkdown(line, lineKey) {
@@ -98,28 +102,116 @@ function renderInlineMarkdown(line, lineKey) {
 function renderFormattedAssistantMessage(text) {
   if (!text) return null;
 
-  const cleanedLines = String(text)
-    .split(/\r?\n/)
-    .filter(
-      (line) =>
-        !MARKDOWN_TABLE_SEPARATOR_REGEX.test(line) &&
-        !MARKDOWN_HR_REGEX.test(line)
-    )
-    .map(sanitizeLineForUi);
+  const rawLines = String(text).split(/\r?\n/);
+  const blocks = [];
+  let idx = 0;
 
-  while (cleanedLines.length > 0 && cleanedLines[0] === '') {
-    cleanedLines.shift();
-  }
-  while (cleanedLines.length > 0 && cleanedLines[cleanedLines.length - 1] === '') {
-    cleanedLines.pop();
+  while (idx < rawLines.length) {
+    // Group consecutive markdown pipe-table rows into a proper table block
+    if (
+      isTableRowLine(rawLines[idx]) &&
+      idx + 1 < rawLines.length &&
+      isTableRowLine(rawLines[idx + 1])
+    ) {
+      const tableLines = [];
+      while (idx < rawLines.length && isTableRowLine(rawLines[idx])) {
+        if (!MARKDOWN_TABLE_SEPARATOR_REGEX.test(rawLines[idx])) {
+          const cells = splitMarkdownTableCells(rawLines[idx]);
+          if (cells.length > 0) {
+            tableLines.push(cells);
+          }
+        }
+        idx += 1;
+      }
+      if (tableLines.length > 0) {
+        blocks.push({ type: 'table', rows: tableLines });
+      }
+      continue;
+    }
+
+    const textLines = [];
+    while (
+      idx < rawLines.length &&
+      !(
+        isTableRowLine(rawLines[idx]) &&
+        idx + 1 < rawLines.length &&
+        isTableRowLine(rawLines[idx + 1])
+      )
+    ) {
+      if (
+        !MARKDOWN_TABLE_SEPARATOR_REGEX.test(rawLines[idx]) &&
+        !MARKDOWN_HR_REGEX.test(rawLines[idx])
+      ) {
+        textLines.push(sanitizeLineForUi(rawLines[idx]));
+      }
+      idx += 1;
+    }
+
+    while (textLines.length > 0 && textLines[0] === '') textLines.shift();
+    while (textLines.length > 0 && textLines[textLines.length - 1] === '') textLines.pop();
+
+    if (textLines.length > 0) {
+      blocks.push({ type: 'text', lines: textLines });
+    }
   }
 
-  return cleanedLines.map((line, index) => (
-    <span key={`line-${index}`}>
-      {index > 0 && <br />}
-      {renderInlineMarkdown(line, `line-${index}`)}
-    </span>
-  ));
+  return blocks.map((block, bIdx) => {
+    if (block.type === 'table') {
+      const [headerRow, ...bodyRows] = block.rows;
+      const colCount = Math.max(headerRow.length, ...bodyRows.map((r) => r.length));
+      const normalizedHeader = Array.from({ length: colCount }, (_, ci) => headerRow[ci] || '');
+
+      return (
+        <div
+          key={`block-table-${bIdx}`}
+          className="my-2 w-full overflow-x-auto rounded-md border border-outline-variant bg-surface-container-lowest"
+        >
+          <table className="w-full text-left border-collapse text-label-sm">
+            <thead className="bg-primary-container/40 text-on-primary-container">
+              <tr>
+                {normalizedHeader.map((cell, ci) => (
+                  <th
+                    key={`th-${ci}`}
+                    className="px-2.5 py-2 font-semibold border-b border-outline-variant whitespace-nowrap"
+                  >
+                    {renderInlineMarkdown(cell, `b${bIdx}-th-${ci}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, ri) => (
+                <tr
+                  key={`tr-${ri}`}
+                  className="border-t border-outline-variant/60 odd:bg-surface-container-lowest even:bg-surface-container-low/40"
+                >
+                  {normalizedHeader.map((_, ci) => (
+                    <td
+                      key={`td-${ci}`}
+                      className="px-2.5 py-2 text-on-surface align-top break-words"
+                    >
+                      {renderInlineMarkdown(row[ci] || '-', `b${bIdx}-r${ri}-c${ci}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    return (
+      <div key={`block-text-${bIdx}`} className={bIdx > 0 ? 'mt-2' : ''}>
+        {block.lines.map((line, lIdx) => (
+          <span key={`line-${lIdx}`}>
+            {lIdx > 0 && <br />}
+            {renderInlineMarkdown(line, `b${bIdx}-l${lIdx}`)}
+          </span>
+        ))}
+      </div>
+    );
+  });
 }
 
 function formatShortChipDate(dateStr, fallbackDisplayDate) {
@@ -175,6 +267,7 @@ export default function QueueAssistant({ onQueueChanged }) {
   const [chatError, setChatError] = useState('');
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [selectionContext, setSelectionContext] = useState(null);
+  const [dismissedDeptCards, setDismissedDeptCards] = useState({});
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -338,6 +431,40 @@ export default function QueueAssistant({ onQueueChanged }) {
     });
   };
 
+  const handleShowDepartmentDoctors = (department, cardKey) => {
+    if (!department || sending) return;
+    setDismissedDeptCards((prev) => ({ ...prev, [cardKey]: 'shown' }));
+    const nextCtx = {
+      doctor_id: '',
+      doctor_name: '',
+      department,
+      date: null,
+      displayDate: null,
+    };
+    setSelectionContext(nextCtx);
+    submitConversation({
+      userText: `Show ${department} doctors`,
+      tappedAction: {
+        type: 'show_department_doctors',
+        department,
+      },
+      nextSelectionContext: nextCtx,
+    });
+  };
+
+  const handleDismissDepartmentCard = (cardKey) => {
+    if (sending) return;
+    setDismissedDeptCards((prev) => ({ ...prev, [cardKey]: 'dismissed' }));
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `assistant-dept-dismissed-${Date.now()}`,
+        role: 'assistant',
+        content: 'Okay, not a problem. Let me know anytime if you want to see doctors or book a token.',
+      },
+    ]);
+  };
+
   const handleFormSubmit = (e) => {
     e.preventDefault();
     submitConversation({ userText: inputText, confirmed: false });
@@ -416,9 +543,11 @@ export default function QueueAssistant({ onQueueChanged }) {
                   }`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-lg px-gutter-md py-gutter-sm text-body-md whitespace-pre-wrap break-words ${
+                    className={`${
+                      isUser ? 'max-w-[85%]' : 'max-w-[95%]'
+                    } rounded-lg px-gutter-md py-gutter-sm text-body-md break-words ${
                       isUser
-                        ? 'bg-primary text-on-primary rounded-br-none'
+                        ? 'bg-primary text-on-primary rounded-br-none whitespace-pre-wrap'
                         : 'bg-surface-container-lowest text-on-surface border border-outline-variant rounded-bl-none shadow-sm'
                     }`}
                   >
@@ -427,12 +556,84 @@ export default function QueueAssistant({ onQueueChanged }) {
                       : renderFormattedAssistantMessage(msg.content)}
                   </div>
 
-                  {/* Structured UI Cards (doctors, dates, tokens) */}
+                  {/* Structured UI Cards (doctors table, date chips, token cards) */}
                   {!isUser &&
                     Array.isArray(msg.uiCards) &&
                     msg.uiCards.length > 0 && (
                       <div className="w-full flex flex-col gap-2 min-w-0">
                         {msg.uiCards.map((card, cardIdx) => {
+                          if (card?.type === 'department' && card.department) {
+                            const deptCardKey = `${msg.id}-dept-${cardIdx}`;
+                            const isHandled = Boolean(dismissedDeptCards[deptCardKey]);
+
+                            return (
+                              <div
+                                key={deptCardKey}
+                                className={`w-full rounded-lg border p-3 shadow-sm flex flex-col gap-2.5 min-w-0 ${
+                                  card.isEmergency
+                                    ? 'bg-surface-container-lowest border-error/40'
+                                    : 'bg-surface-container-lowest border-primary/40'
+                                }`}
+                              >
+                                {card.isEmergency && (
+                                  <div
+                                    role="alert"
+                                    className="rounded-md bg-error-container/70 border border-error/30 px-2.5 py-2 flex items-start gap-2 text-on-error-container text-label-sm"
+                                  >
+                                    <span
+                                      className="material-symbols-outlined text-[18px] shrink-0 mt-0.5"
+                                      aria-hidden="true"
+                                    >
+                                      emergency
+                                    </span>
+                                    <span className="break-words leading-snug">
+                                      If symptoms are severe or sudden (sweating, trouble
+                                      breathing, heavy bleeding), go to the Emergency Department
+                                      immediately or call 108.
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="flex flex-col gap-1 min-w-0">
+                                  <span className="font-label text-[11px] uppercase tracking-wider text-primary font-semibold">
+                                    Suggested Department
+                                  </span>
+                                  <p className="font-title text-title-md text-on-surface break-words">
+                                    {card.department}
+                                  </p>
+                                  {card.reason && (
+                                    <p className="font-body text-label-md text-on-surface-variant break-words">
+                                      {card.reason}
+                                    </p>
+                                  )}
+                                </div>
+
+                                {!isHandled && (
+                                  <div className="flex items-center gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      disabled={sending}
+                                      onClick={() =>
+                                        handleShowDepartmentDoctors(card.department, deptCardKey)
+                                      }
+                                      className="flex-1 min-h-[40px] px-3 py-2 rounded-md bg-primary text-on-primary font-label text-label-sm hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors disabled:opacity-50"
+                                    >
+                                      Show doctors
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={sending}
+                                      onClick={() => handleDismissDepartmentCard(deptCardKey)}
+                                      className="min-h-[40px] px-3 py-2 rounded-md bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-sm hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors disabled:opacity-50"
+                                    >
+                                      Not now
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+
                           if (
                             card?.type === 'doctors' &&
                             Array.isArray(card.doctors) &&
@@ -441,44 +642,68 @@ export default function QueueAssistant({ onQueueChanged }) {
                             return (
                               <div
                                 key={`${msg.id}-doctors-${cardIdx}`}
-                                className="w-full flex flex-col gap-2 min-w-0"
+                                className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant shadow-sm overflow-hidden min-w-0"
                               >
-                                {card.doctors.map((doc) => (
-                                  <div
-                                    key={doc.doctor_id || doc.name}
-                                    className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant p-3 shadow-sm flex flex-col gap-2.5 min-w-0"
-                                  >
-                                    <div className="flex items-start gap-2.5 min-w-0">
-                                      <span
-                                        aria-hidden="true"
-                                        className="w-10 h-10 rounded-full bg-primary-container text-on-primary-container font-label font-semibold text-label-md flex items-center justify-center shrink-0"
-                                      >
-                                        {getInitials(doc.name)}
-                                      </span>
-                                      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                                        <p className="font-title text-label-lg text-on-surface break-words leading-snug">
-                                          {doc.name}
-                                        </p>
-                                        <p className="font-body text-label-md text-on-surface-variant break-words">
-                                          {doc.qualification || 'General'}
-                                        </p>
-                                        <p className="font-body text-label-sm text-primary break-words mt-0.5">
-                                          {doc.timings || 'Not set'}
-                                        </p>
-                                      </div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      disabled={sending}
-                                      onClick={() =>
-                                        handleSelectDoctor(doc, card.department)
-                                      }
-                                      className="w-full min-h-[40px] px-3 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors disabled:opacity-50"
-                                    >
-                                      Select
-                                    </button>
+                                {card.department && (
+                                  <div className="px-3 py-2 bg-primary-container/25 border-b border-outline-variant flex items-center justify-between gap-2">
+                                    <span className="font-label text-label-sm text-on-primary-container font-semibold">
+                                      {card.department} Doctors
+                                    </span>
+                                    <span className="font-body text-label-sm text-on-surface-variant tabular-nums">
+                                      {card.doctors.length} found
+                                    </span>
                                   </div>
-                                ))}
+                                )}
+                                <div className="w-full overflow-x-auto">
+                                  <table className="w-full table-fixed text-left border-collapse text-[12px] leading-snug">
+                                    <thead className="bg-surface-container-low text-on-surface-variant">
+                                      <tr>
+                                        <th className="w-[28%] px-2 py-2 font-semibold border-b border-outline-variant">
+                                          Doctor
+                                        </th>
+                                        <th className="w-[21%] px-1.5 py-2 font-semibold border-b border-outline-variant">
+                                          Qual.
+                                        </th>
+                                        <th className="w-[31%] px-1.5 py-2 font-semibold border-b border-outline-variant">
+                                          Timings
+                                        </th>
+                                        <th className="w-[20%] px-2 py-2 font-semibold border-b border-outline-variant text-right">
+                                          Select
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {card.doctors.map((doc) => (
+                                        <tr
+                                          key={doc.doctor_id || doc.name}
+                                          className="border-t border-outline-variant/60 odd:bg-surface-container-lowest even:bg-surface-container-low/30"
+                                        >
+                                          <td className="px-2 py-2 align-middle font-title font-semibold text-on-surface break-words">
+                                            {doc.name}
+                                          </td>
+                                          <td className="px-1.5 py-2 align-middle text-on-surface-variant break-words">
+                                            {doc.qualification || 'General'}
+                                          </td>
+                                          <td className="px-1.5 py-2 align-middle text-primary font-medium break-words">
+                                            {doc.timings || 'Not set'}
+                                          </td>
+                                          <td className="px-2 py-2 align-middle text-right">
+                                            <button
+                                              type="button"
+                                              disabled={sending}
+                                              onClick={() =>
+                                                handleSelectDoctor(doc, card.department)
+                                              }
+                                              className="w-full min-h-[40px] px-2 py-1.5 rounded-md bg-primary text-on-primary font-label text-[12px] hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors disabled:opacity-50"
+                                            >
+                                              Select
+                                            </button>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
                               </div>
                             );
                           }

@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import Logo from './Logo';
 
 /**
  * Role-based route guard.
@@ -13,7 +14,8 @@ export default function ProtectedRoute({ allowedRoles = [], redirectTo = '/login
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface text-on-surface">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-gutter-lg bg-surface text-on-surface px-gutter-md">
+        <Logo size="lg" showText />
         <div className="flex items-center gap-gutter-sm text-body-md text-on-surface-variant">
           <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           <span>Checking session...</span>

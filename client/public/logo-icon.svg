@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none" role="img" aria-label="SmartQueue icon">
+  <rect width="512" height="512" rx="112" fill="#0F766E" />
+  <!-- Medical Cross -->
+  <rect x="218" y="76" width="76" height="224" rx="20" fill="#FFFFFF" />
+  <rect x="144" y="150" width="224" height="76" rx="20" fill="#FFFFFF" />
+  <!-- Queue Dots + Token Ticket -->
+  <circle cx="146" cy="386" r="22" fill="#FFFFFF" fill-opacity="0.5" />
+  <circle cx="216" cy="386" r="26" fill="#FFFFFF" fill-opacity="0.78" />
+  <rect x="272" y="354" width="116" height="64" rx="16" fill="#FFFFFF" />
+  <circle cx="272" cy="386" r="9" fill="#0F766E" />
+  <circle cx="388" cy="386" r="9" fill="#0F766E" />
+  <rect x="298" y="378" width="64" height="16" rx="8" fill="#0F766E" />
+</svg>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import Logo from '../components/Logo';
 import PasswordInput from '../components/PasswordInput';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
 import { useAuth } from '../context/AuthContext';
@@ -195,16 +196,7 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
       <main className="w-full max-w-md flex flex-col items-center gap-gutter-lg">
         {/* Brand Header & Tagline */}
         <header className="flex flex-col items-center text-center gap-gutter-sm">
-          <div className="flex items-center gap-gutter-sm">
-            <span className="inline-flex items-center justify-center w-12 h-12 rounded bg-primary text-on-primary">
-              <span className="material-symbols-outlined" aria-hidden="true">
-                local_hospital
-              </span>
-            </span>
-            <span className="font-headline text-headline-md text-on-surface tracking-tight">
-              SmartQueue
-            </span>
-          </div>
+          <Logo size="lg" showText />
           <p className="font-body text-body-lg text-on-surface-variant text-pretty">
             Book your hospital token online
           </p>
