@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
+import QueueAssistant from '../components/QueueAssistant';
 import { DEPARTMENTS } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -45,6 +46,7 @@ export default function PatientHomePage() {
   const [loadingDateStats, setLoadingDateStats] = useState(false);
   const [dateStatsError, setDateStatsError] = useState('');
   const [dateBookedCount, setDateBookedCount] = useState(null);
+  const [queueRefreshTick, setQueueRefreshTick] = useState(0);
 
   const [activeToken, setActiveToken] = useState(null);
   const [liveQueue, setLiveQueue] = useState(null);
@@ -63,10 +65,13 @@ export default function PatientHomePage() {
 
   // Fetch patient's active token and its live queue summary for the quick-link cards
   useEffect(() => {
+    let active = true;
+
     const fetchQuickLinkData = async () => {
       const localToday = getLocalTodayDateString();
       try {
         const { data } = await api.get('/tokens/my');
+        if (!active) return;
         const list = data.tokens || [];
         const todayCurrent =
           list.find((t) => t.date === localToday && t.status === 'In Progress') ||
@@ -81,6 +86,7 @@ export default function PatientHomePage() {
           const queueRes = await api.get(`/queue/${current.doctor._id}`, {
             params: { date: localToday, today: localToday },
           });
+          if (!active) return;
           setLiveQueue(queueRes.data);
         } else {
           setLiveQueue(null);
@@ -91,6 +97,13 @@ export default function PatientHomePage() {
     };
 
     fetchQuickLinkData();
+    return () => {
+      active = false;
+    };
+  }, [queueRefreshTick]);
+
+  const handleAssistantQueueChanged = useCallback(() => {
+    setQueueRefreshTick((prev) => prev + 1);
   }, []);
 
   // Fetch booked patient count from Supabase when both doctor and date are selected
@@ -132,7 +145,7 @@ export default function PatientHomePage() {
     return () => {
       active = false;
     };
-  }, [selectedDoctor?._id, selectedDate]);
+  }, [selectedDoctor?._id, selectedDate, queueRefreshTick]);
 
   const retryFetchDoctors = useCallback(async (department) => {
     if (!department) return;
@@ -765,6 +778,9 @@ export default function PatientHomePage() {
           </span>
         </div>
       </footer>
+
+      {/* Floating AI Booking Assistant */}
+      <QueueAssistant onQueueChanged={handleAssistantQueueChanged} />
     </div>
   );
 }

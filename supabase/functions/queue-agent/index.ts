@@ -1,0 +1,1326 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+const DEPARTMENTS = [
+  'General Medicine',
+  'Cardiology',
+  'Orthopedics',
+  'Pediatrics',
+  'Gynecology',
+  'Dermatology',
+  'ENT',
+  'Ophthalmology',
+  'Neurology',
+  'Dentistry',
+];
+
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS_ENDPOINT = 'https://api.groq.com/openai/v1/models';
+const GROQ_MODEL = 'llama-3.1-8b-instant';
+const FALLBACK_TOOL_MODELS = [
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'qwen/qwen3-32b',
+  'llama-3.3-70b-versatile',
+];
+const MAX_TOOL_STEPS = 6;
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const WEEKDAY_NAMES = [
+  { index: 0, pattern: /\b(?:sun|sunday)\b/i },
+  { index: 1, pattern: /\b(?:mon|monday)\b/i },
+  { index: 2, pattern: /\b(?:tue|tues|tuesday)\b/i },
+  { index: 3, pattern: /\b(?:wed|weds|wednesday)\b/i },
+  { index: 4, pattern: /\b(?:thu|thur|thurs|thursday)\b/i },
+  { index: 5, pattern: /\b(?:fri|friday)\b/i },
+  { index: 6, pattern: /\b(?:sat|saturday)\b/i },
+];
+
+const WEEKDAY_TOKEN_TO_INDEX: Record<string, number> = {
+  sun: 0,
+  sunday: 0,
+  mon: 1,
+  monday: 1,
+  tue: 2,
+  tues: 2,
+  tuesday: 2,
+  wed: 3,
+  weds: 3,
+  wednesday: 3,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
+  fri: 5,
+  friday: 5,
+  sat: 6,
+  saturday: 6,
+};
+
+const TIME_TOKEN_REGEX = /\b\d{1,2}[:.]\d{2}(?:\s*(?:AM|PM))?\b/gi;
+const TIME_RANGE_REGEX =
+  /\b(\d{1,2}[:.]\d{2}(?:\s*(?:AM|PM))?)\s*(?:-|–|—|\bto\b)\s*(\d{1,2}[:.]\d{2}(?:\s*(?:AM|PM))?)\b/gi;
+
+const EMERGENCY_PATTERN =
+  /\b(chest\s*pain|nenju\s*vali|heart\s*attack|breathing\s*(?:trouble|difficulty|problem)|shortness\s*of\s*breath|can'?t\s*breathe|moochu|heavy\s*bleeding|severe\s*bleeding|unconscious|fainting)\b/i;
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+  });
+}
+
+function getServerTodayYMD(): string {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(now.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function resolveClientToday(clientToday?: string): string {
+  const serverToday = getServerTodayYMD();
+  if (!clientToday || !DATE_YMD_REGEX.test(clientToday.trim())) return serverToday;
+
+  const trimmed = clientToday.trim();
+  const [sy, sm, sd] = serverToday.split('-').map(Number);
+  const [cy, cm, cd] = trimmed.split('-').map(Number);
+  const diffDays = Math.abs(
+    (Date.UTC(cy, cm - 1, cd) - Date.UTC(sy, sm - 1, sd)) / (1000 * 60 * 60 * 24)
+  );
+  return diffDays <= 1 ? trimmed : serverToday;
+}
+
+function addDaysYMD(baseYMD: string, offset: number): string {
+  const [y, m, d] = baseYMD.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offset));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function formatDisplayDate(ymd: string): string {
+  if (!DATE_YMD_REGEX.test(ymd)) return ymd || 'Not set';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function parseTimeTo24(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const match = String(raw)
+    .trim()
+    .match(/^(\d{1,2})[:.](\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return '';
+
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const meridiem = match[3]?.toUpperCase();
+  if (Number.isNaN(hour) || Number.isNaN(minute) || minute < 0 || minute > 59) return '';
+
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return '';
+    if (meridiem === 'PM' && hour < 12) hour += 12;
+    if (meridiem === 'AM' && hour === 12) hour = 0;
+  } else if (hour < 0 || hour > 23) {
+    return '';
+  }
+
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+function formatTime12h(timeStr: string | null | undefined): string {
+  const t24 = parseTimeTo24(timeStr);
+  if (!t24) return 'Not set';
+  const [hStr, mStr] = t24.split(':');
+  const h24 = Number(hStr);
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${mStr} ${period}`;
+}
+
+function formatTimeRange12h(start: string, end: string): string {
+  const s = formatTime12h(start);
+  const e = formatTime12h(end);
+  if (s === 'Not set' || e === 'Not set') return 'Not set';
+  return `${s} - ${e}`;
+}
+
+function formatAvailableTimings12h(timingsStr: string | null | undefined): string {
+  const raw = String(timingsStr || '').trim();
+  if (!raw) return 'Not set';
+
+  const segments = raw
+    .split(/\s*(?:\r?\n|;)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length === 0) return 'Not set';
+
+  return segments
+    .map((segment) => {
+      let didRange = false;
+      let updated = segment.replace(TIME_RANGE_REGEX, (_full, s, e) => {
+        const range = formatTimeRange12h(s, e);
+        if (range !== 'Not set') {
+          didRange = true;
+          return range;
+        }
+        return _full;
+      });
+      if (!didRange) {
+        updated = updated.replace(TIME_TOKEN_REGEX, (tok) => {
+          const conv = formatTime12h(tok);
+          return conv !== 'Not set' ? conv : tok;
+        });
+      }
+      return updated.replace(/\s{2,}/g, ' ').trim();
+    })
+    .join(' • ');
+}
+
+function formatDateTime12h(isoStr: string | null | undefined, timeZone?: string): string {
+  if (!isoStr) return 'Not set';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return 'Not set';
+  try {
+    return d.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: timeZone || 'Asia/Kolkata',
+    });
+  } catch {
+    return d.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+}
+
+function parseDoctorAvailableDays(availableTimings: string | null | undefined): Set<number> | null {
+  const raw = String(availableTimings || '').trim();
+  if (!raw) return null;
+
+  if (/\b(?:daily|every\s*day|all\s*days|7\s*days)\b/i.test(raw)) {
+    return new Set([0, 1, 2, 3, 4, 5, 6]);
+  }
+
+  const allowed = new Set<number>();
+  if (/\bweekdays?\b/i.test(raw)) [1, 2, 3, 4, 5].forEach((i) => allowed.add(i));
+  if (/\bweekends?\b/i.test(raw)) [0, 6].forEach((i) => allowed.add(i));
+
+  const rangeRegex =
+    /\b(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:-|–|—|\bto\b)\s*(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)\b/gi;
+  let match;
+  while ((match = rangeRegex.exec(raw)) !== null) {
+    const startIdx = WEEKDAY_TOKEN_TO_INDEX[match[1].toLowerCase()];
+    const endIdx = WEEKDAY_TOKEN_TO_INDEX[match[2].toLowerCase()];
+    if (startIdx !== undefined && endIdx !== undefined) {
+      let curr = startIdx;
+      for (let g = 0; g < 7; g += 1) {
+        allowed.add(curr);
+        if (curr === endIdx) break;
+        curr = (curr + 1) % 7;
+      }
+    }
+  }
+
+  WEEKDAY_NAMES.forEach((day) => {
+    if (day.pattern.test(raw)) allowed.add(day.index);
+  });
+
+  return allowed.size > 0 ? allowed : null;
+}
+
+function isDoctorAvailableOnDate(
+  availableTimings: string | null | undefined,
+  ymd: string
+): { available: boolean; reason: string } {
+  if (!DATE_YMD_REGEX.test(ymd)) {
+    return { available: false, reason: 'Invalid appointment date format.' };
+  }
+  const allowed = parseDoctorAvailableDays(availableTimings);
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (allowed && !allowed.has(dt.getUTCDay())) {
+    const weekday = dt.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+    return { available: false, reason: `Doctor is not available on ${weekday}.` };
+  }
+  return { available: true, reason: '' };
+}
+
+const TOOL_DEFINITIONS = [
+  {
+    type: 'function',
+    function: {
+      name: 'list_departments',
+      description: 'Return the shared list of 10 hospital departments in SmartQueue.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_doctors',
+      description:
+        'List registered doctors from Supabase for a department (or all departments), returning name, qualification, and 12-hour AM/PM timings.',
+      parameters: {
+        type: 'object',
+        properties: {
+          department: {
+            type: 'string',
+            description: 'Exact department name from list_departments (e.g. Cardiology).',
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_available_dates',
+      description:
+        'List the next 7 days (plus today) where the doctor is available, along with the real booked patient count per date from Supabase.',
+      parameters: {
+        type: 'object',
+        properties: {
+          doctor_id: { type: 'string', description: 'UUID of the doctor.' },
+        },
+        required: ['doctor_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'book_token',
+      description:
+        'Book an appointment token for a doctor and date (YYYY-MM-DD). Requests user confirmation first unless confirmed=true was sent from the Confirm button.',
+      parameters: {
+        type: 'object',
+        properties: {
+          doctor_id: { type: 'string', description: 'UUID of the doctor.' },
+          date: { type: 'string', description: 'Appointment date in YYYY-MM-DD format.' },
+        },
+        required: ['doctor_id', 'date'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_my_tokens',
+      description:
+        'Get the logged-in patient active and upcoming appointment tokens from Supabase.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_queue_status',
+      description:
+        'Get live queue status (now serving, patients before me) for one of the logged-in patient tokens.',
+      parameters: {
+        type: 'object',
+        properties: {
+          token_id: { type: 'string', description: 'UUID of the patient token.' },
+        },
+        required: ['token_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cancel_token',
+      description:
+        'Cancel a Waiting or Upcoming token owned by the logged-in patient. Requests user confirmation first unless confirmed=true was sent from the Confirm button.',
+      parameters: {
+        type: 'object',
+        properties: {
+          token_id: { type: 'string', description: 'UUID of the token to cancel.' },
+        },
+        required: ['token_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'suggest_department',
+      description:
+        'Map patient symptoms to one of the 10 departments as a guidance suggestion only (never a medical diagnosis).',
+      parameters: {
+        type: 'object',
+        properties: {
+          symptoms: { type: 'string', description: 'Summary of symptoms.' },
+          suggested_department: {
+            type: 'string',
+            description: 'One of the 10 shared department names. Always provide this.',
+          },
+          is_emergency: {
+            type: 'boolean',
+            description:
+              'True if symptoms involve chest pain, breathing trouble, heavy bleeding, or unconsciousness.',
+          },
+        },
+        required: ['symptoms'],
+      },
+    },
+  },
+];
+
+Deno.serve(async (req: Request) => {
+  // Handle CORS preflight at the very top
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { status: 200, headers: CORS_HEADERS });
+  }
+
+  console.log('[queue-agent] Request received:', req.method);
+
+  try {
+    if (req.method !== 'POST') {
+      return jsonResponse({ error: 'Method not allowed. Use POST.' }, 405);
+    }
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim();
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      console.error('[queue-agent] Missing SUPABASE_URL or SUPABASE_ANON_KEY');
+      return jsonResponse(
+        { error: 'Supabase URL or Anon Key is missing in Edge Function environment.' },
+        500
+      );
+    }
+
+    if (!groqApiKey) {
+      console.error('[queue-agent] Missing GROQ_API_KEY secret');
+      return jsonResponse(
+        {
+          error:
+            'GROQ_API_KEY is not configured in Supabase Edge Function secrets.',
+          errorType: 'model_error',
+        },
+        503
+      );
+    }
+
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      console.log('[queue-agent] Missing Bearer Authorization header');
+      return jsonResponse({ error: 'Authentication required. Please log in.' }, 401);
+    }
+
+    // Create RLS-scoped Supabase client using the user's Authorization header (NEVER service_role)
+    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false },
+      global: { headers: { Authorization: authHeader } },
+    });
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      console.error('[queue-agent] auth.getUser failed:', authError?.message);
+      return jsonResponse(
+        { error: authError?.message || 'Invalid or expired session token.' },
+        401
+      );
+    }
+
+    const { data: profileRow, error: profileErr } = await supabase
+      .from('users')
+      .select('id, role, name')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (profileErr) {
+      console.error('[queue-agent] RLS user lookup failed:', profileErr);
+      return jsonResponse(
+        { error: `Failed to verify patient profile: ${profileErr.message}` },
+        500
+      );
+    }
+
+    if (!profileRow || profileRow.role !== 'patient') {
+      console.log('[queue-agent] Forbidden for role:', profileRow?.role);
+      return jsonResponse(
+        { error: 'Booking Assistant is only available for patient accounts.' },
+        403
+      );
+    }
+
+    console.log('[queue-agent] User found:', profileRow.id, profileRow.role);
+
+    const payload = await req.json().catch(() => ({}));
+    const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
+    const clientToday = resolveClientToday(payload.clientToday);
+    const clientTimeZone =
+      typeof payload.clientTimeZone === 'string' && payload.clientTimeZone.trim()
+        ? payload.clientTimeZone.trim()
+        : 'Asia/Kolkata';
+    const maxBookingDate = addDaysYMD(clientToday, 7);
+    const confirmed = payload.confirmed === true;
+    const pendingAction =
+      payload.pendingAction && typeof payload.pendingAction === 'object'
+        ? payload.pendingAction
+        : null;
+    const tappedAction =
+      payload.tappedAction && typeof payload.tappedAction === 'object'
+        ? (payload.tappedAction as Record<string, unknown>)
+        : null;
+    const selectionContext =
+      payload.selectionContext && typeof payload.selectionContext === 'object'
+        ? (payload.selectionContext as Record<string, unknown>)
+        : null;
+
+    if (rawMessages.length === 0) {
+      return jsonResponse({ error: 'Please enter a message.' }, 400);
+    }
+
+    const sanitizedHistory = rawMessages
+      .slice(-20)
+      .filter(
+        (m: unknown): m is { role: 'user' | 'assistant'; content: string } =>
+          Boolean(
+            m &&
+              typeof m === 'object' &&
+              ((m as { role?: string }).role === 'user' ||
+                (m as { role?: string }).role === 'assistant') &&
+              typeof (m as { content?: unknown }).content === 'string' &&
+              (m as { content: string }).content.trim().length > 0
+          )
+      )
+      .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 1500) }));
+
+    if (sanitizedHistory.length === 0) {
+      return jsonResponse({ error: 'Message cannot be empty.' }, 400);
+    }
+
+    let pendingConfirmation: Record<string, unknown> | null = null;
+    let bookedToken: Record<string, unknown> | null = null;
+    let cancelledTokenId: string | null = null;
+    let fatalToolError: string | null = null;
+    const uiCards: Array<Record<string, unknown>> = [];
+
+    function upsertUiCard(card: Record<string, unknown>) {
+      const idx = uiCards.findIndex((c) => c.type === card.type);
+      if (idx >= 0) {
+        uiCards[idx] = card;
+      } else {
+        uiCards.push(card);
+      }
+    }
+
+    async function runTool(name: string, args: Record<string, unknown>) {
+      console.log('[queue-agent] Tool called:', name, JSON.stringify(args));
+
+      switch (name) {
+        case 'list_departments': {
+          return { departments: DEPARTMENTS };
+        }
+
+        case 'list_doctors': {
+          const deptInput = String(args.department || '').trim();
+          const matchedDept = DEPARTMENTS.find(
+            (d) => d.toLowerCase() === deptInput.toLowerCase()
+          );
+
+          let query = supabase
+            .from('users')
+            .select('id, name, department, qualification, available_timings')
+            .eq('role', 'doctor')
+            .order('name', { ascending: true });
+
+          if (deptInput) {
+            query = query.eq('department', matchedDept || deptInput);
+          }
+
+          const { data: rows, error } = await query;
+          if (error) {
+            console.error('[queue-agent] list_doctors Supabase error:', error);
+            fatalToolError = `Database query error in list_doctors: ${error.message}`;
+            return { error: error.message };
+          }
+
+          const doctorsList = (rows || []).map((doc) => ({
+            doctor_id: doc.id,
+            name: doc.name,
+            department: doc.department,
+            qualification: doc.qualification || 'Not specified',
+            timings: formatAvailableTimings12h(doc.available_timings),
+          }));
+
+          const resolvedDepartment = matchedDept || deptInput || 'All';
+
+          if (doctorsList.length > 0) {
+            upsertUiCard({
+              type: 'doctors',
+              department: resolvedDepartment,
+              doctors: doctorsList.map((d) => ({
+                doctor_id: d.doctor_id,
+                name: d.name,
+                department: d.department,
+                qualification: d.qualification,
+                timings: d.timings,
+              })),
+            });
+          }
+
+          return {
+            department: resolvedDepartment,
+            doctors: doctorsList,
+          };
+        }
+
+        case 'list_available_dates': {
+          let doctorId = String(args.doctor_id || '').trim();
+          const tappedDoctorId =
+            tappedAction?.type === 'select_doctor'
+              ? String(tappedAction.doctor_id || '').trim()
+              : '';
+          const contextDoctorId = String(selectionContext?.doctor_id || '').trim();
+
+          if (UUID_REGEX.test(tappedDoctorId)) {
+            doctorId = tappedDoctorId;
+          } else if (!UUID_REGEX.test(doctorId) && UUID_REGEX.test(contextDoctorId)) {
+            doctorId = contextDoctorId;
+          }
+
+          if (!UUID_REGEX.test(doctorId)) {
+            return { error: 'Invalid doctor_id UUID.' };
+          }
+
+          const { data: docRow, error: docErr } = await supabase
+            .from('users')
+            .select('id, name, department, available_timings')
+            .eq('id', doctorId)
+            .eq('role', 'doctor')
+            .maybeSingle();
+
+          if (docErr) {
+            console.error('[queue-agent] list_available_dates doctor error:', docErr);
+            fatalToolError = `Database error loading doctor: ${docErr.message}`;
+            return { error: docErr.message };
+          }
+          if (!docRow) {
+            return { error: 'Doctor not found.' };
+          }
+
+          const { data: countRows, error: countErr } = await supabase.rpc(
+            'get_doctor_booked_counts',
+            {
+              p_doctor_id: doctorId,
+              p_start_date: clientToday,
+              p_end_date: maxBookingDate,
+            }
+          );
+
+          if (countErr) {
+            console.error('[queue-agent] get_doctor_booked_counts RPC error:', countErr);
+            fatalToolError = `RPC error in get_doctor_booked_counts: ${countErr.message}`;
+            return { error: countErr.message };
+          }
+
+          const countMap = new Map<string, number>();
+          for (const row of countRows || []) {
+            countMap.set(String(row.appointment_date), Number(row.booked_count) || 0);
+          }
+
+          const availableDates = [];
+          for (let offset = 0; offset <= 7; offset += 1) {
+            const dateStr = addDaysYMD(clientToday, offset);
+            const check = isDoctorAvailableOnDate(docRow.available_timings, dateStr);
+            if (check.available) {
+              availableDates.push({
+                date: dateStr,
+                displayDate: formatDisplayDate(dateStr),
+                isToday: offset === 0,
+                bookedCount: countMap.get(dateStr) || 0,
+              });
+            }
+          }
+
+          if (availableDates.length > 0) {
+            upsertUiCard({
+              type: 'dates',
+              doctor_id: docRow.id,
+              doctor_name: docRow.name,
+              department: docRow.department,
+              dates: availableDates.map((d) => ({
+                date: d.date,
+                displayDate: d.displayDate,
+                isToday: d.isToday,
+                bookedCount: d.bookedCount,
+              })),
+            });
+          }
+
+          return {
+            doctor_id: docRow.id,
+            doctor_name: docRow.name,
+            department: docRow.department,
+            timings: formatAvailableTimings12h(docRow.available_timings),
+            available_dates: availableDates,
+          };
+        }
+
+        case 'book_token': {
+          let doctorId = String(args.doctor_id || '').trim();
+          let date = String(args.date || '').trim();
+
+          const tappedDoctorId =
+            tappedAction?.type === 'select_date' || tappedAction?.type === 'select_doctor'
+              ? String(tappedAction.doctor_id || '').trim()
+              : '';
+          const tappedDate =
+            tappedAction?.type === 'select_date' ? String(tappedAction.date || '').trim() : '';
+          const contextDoctorId = String(selectionContext?.doctor_id || '').trim();
+          const contextDate = String(selectionContext?.date || '').trim();
+
+          if (tappedAction?.type === 'select_date') {
+            if (UUID_REGEX.test(tappedDoctorId)) doctorId = tappedDoctorId;
+            if (DATE_YMD_REGEX.test(tappedDate)) date = tappedDate;
+          } else {
+            if (!UUID_REGEX.test(doctorId) && UUID_REGEX.test(contextDoctorId)) {
+              doctorId = contextDoctorId;
+            }
+            if (!DATE_YMD_REGEX.test(date) && DATE_YMD_REGEX.test(contextDate)) {
+              date = contextDate;
+            }
+          }
+
+          if (!UUID_REGEX.test(doctorId)) return { error: 'Invalid doctor_id UUID.' };
+          if (!DATE_YMD_REGEX.test(date)) return { error: 'Invalid date. Use YYYY-MM-DD.' };
+          if (date < clientToday) return { error: 'Cannot book a token for a past date.' };
+          if (date > maxBookingDate) {
+            return { error: `Bookings are allowed only from ${clientToday} to ${maxBookingDate}.` };
+          }
+
+          const { data: docRow, error: docErr } = await supabase
+            .from('users')
+            .select('id, name, department, available_timings')
+            .eq('id', doctorId)
+            .eq('role', 'doctor')
+            .maybeSingle();
+
+          if (docErr || !docRow) {
+            return { error: docErr?.message || 'Doctor not found.' };
+          }
+
+          const dayCheck = isDoctorAvailableOnDate(docRow.available_timings, date);
+          if (!dayCheck.available) {
+            return { error: dayCheck.reason };
+          }
+
+          const { data: existingActive, error: activeErr } = await supabase
+            .from('tokens')
+            .select('id, token_number')
+            .eq('patient_id', user.id)
+            .eq('doctor_id', doctorId)
+            .eq('appointment_date', date)
+            .in('status', ['Waiting', 'In Progress'])
+            .limit(1);
+
+          if (activeErr) {
+            console.error('[queue-agent] active booking check error:', activeErr);
+            fatalToolError = `Database check error: ${activeErr.message}`;
+            return { error: activeErr.message };
+          }
+
+          if (existingActive && existingActive.length > 0) {
+            return {
+              error: `You already have an active token (#${existingActive[0].token_number}) with ${docRow.name} for ${formatDisplayDate(date)}.`,
+            };
+          }
+
+          const summary = {
+            doctorId: docRow.id,
+            doctorName: docRow.name,
+            department: docRow.department,
+            date,
+            displayDate: formatDisplayDate(date),
+            clinicTimings: formatAvailableTimings12h(docRow.available_timings),
+          };
+
+          // Enforce code-level confirmation: ONLY runs when frontend sends confirmed=true from confirm button
+          if (!confirmed) {
+            pendingConfirmation = {
+              action: 'book_token',
+              params: { doctor_id: doctorId, date },
+              summary,
+            };
+            return {
+              status: 'confirmation_required',
+              summary,
+              instruction:
+                'Present this summary (doctor, department, date) clearly and ask the patient to tap the Confirm button.',
+            };
+          }
+
+          const { data: rpcToken, error: rpcErr } = await supabase.rpc('book_doctor_token', {
+            p_patient_id: user.id,
+            p_doctor_id: docRow.id,
+            p_department: docRow.department,
+            p_appointment_date: date,
+          });
+
+          if (rpcErr || !rpcToken) {
+            console.error('[queue-agent] book_doctor_token RPC error:', rpcErr);
+            if (rpcErr?.code === '23505') {
+              return { error: 'You already have an active token with this doctor for this date.' };
+            }
+            fatalToolError = `Booking RPC error: ${rpcErr?.message || 'Failed to create token'}`;
+            return { error: fatalToolError };
+          }
+
+          const apptDate = String(rpcToken.appointment_date || rpcToken.date);
+          bookedToken = {
+            _id: rpcToken.id,
+            tokenNumber: rpcToken.token_number,
+            department: rpcToken.department,
+            date: apptDate,
+            displayDate: formatDisplayDate(apptDate),
+            status: apptDate > clientToday ? 'Upcoming' : rpcToken.status,
+            doctorName: docRow.name,
+            clinicTimings: formatAvailableTimings12h(docRow.available_timings),
+          };
+
+          return { status: 'booked', token: bookedToken };
+        }
+
+        case 'get_my_tokens': {
+          const { data: rows, error } = await supabase
+            .from('tokens')
+            .select('id, doctor_id, department, appointment_date, date, token_number, status, created_at')
+            .eq('patient_id', user.id)
+            .in('status', ['Waiting', 'In Progress'])
+            .gte('appointment_date', clientToday)
+            .order('appointment_date', { ascending: true })
+            .order('token_number', { ascending: true });
+
+          if (error) {
+            console.error('[queue-agent] get_my_tokens Supabase error:', error);
+            fatalToolError = `Database error loading tokens: ${error.message}`;
+            return { error: error.message };
+          }
+
+          const doctorIds = Array.from(new Set((rows || []).map((r) => r.doctor_id).filter(Boolean)));
+          const doctorMap = new Map<string, { name: string; available_timings: string }>();
+          if (doctorIds.length > 0) {
+            const { data: docRows } = await supabase
+              .from('users')
+              .select('id, name, available_timings')
+              .in('id', doctorIds);
+            for (const d of docRows || []) doctorMap.set(d.id, d);
+          }
+
+          const tokenItems = (rows || []).map((r) => {
+            const apptDate = String(r.appointment_date || r.date);
+            const doc = doctorMap.get(r.doctor_id);
+            return {
+              token_id: r.id,
+              tokenNumber: r.token_number,
+              doctorName: doc?.name || 'Doctor',
+              department: r.department,
+              date: apptDate,
+              displayDate: formatDisplayDate(apptDate),
+              status: apptDate > clientToday && r.status === 'Waiting' ? 'Upcoming' : r.status,
+              clinicTimings: formatAvailableTimings12h(doc?.available_timings),
+              bookedAt: formatDateTime12h(r.created_at, clientTimeZone),
+            };
+          });
+
+          if (tokenItems.length > 0) {
+            upsertUiCard({
+              type: 'tokens',
+              tokens: tokenItems.map((t) => ({
+                token_id: t.token_id,
+                tokenNumber: t.tokenNumber,
+                doctorName: t.doctorName,
+                department: t.department,
+                date: t.date,
+                displayDate: t.displayDate,
+                status: t.status,
+              })),
+            });
+          }
+
+          return {
+            today: clientToday,
+            tokens: tokenItems,
+          };
+        }
+
+        case 'get_queue_status': {
+          const tokenId = String(args.token_id || '').trim();
+          if (!UUID_REGEX.test(tokenId)) return { error: 'Invalid token_id UUID.' };
+
+          const { data: tokenRow, error: tokenErr } = await supabase
+            .from('tokens')
+            .select('id, doctor_id, department, appointment_date, date, token_number, status')
+            .eq('id', tokenId)
+            .eq('patient_id', user.id)
+            .maybeSingle();
+
+          if (tokenErr) {
+            console.error('[queue-agent] get_queue_status token error:', tokenErr);
+            fatalToolError = `Database error reading token: ${tokenErr.message}`;
+            return { error: tokenErr.message };
+          }
+          if (!tokenRow) return { error: 'Token not found for your account.' };
+
+          const apptDate = String(tokenRow.appointment_date || tokenRow.date);
+          if (apptDate > clientToday) {
+            return {
+              tokenNumber: tokenRow.token_number,
+              date: apptDate,
+              displayDate: formatDisplayDate(apptDate),
+              status: 'Upcoming',
+              message: `This token is Upcoming for ${formatDisplayDate(apptDate)}. Live queue opens on that date.`,
+            };
+          }
+
+          if (tokenRow.status === 'Cancelled' || tokenRow.status === 'Completed') {
+            return {
+              tokenNumber: tokenRow.token_number,
+              date: apptDate,
+              status: tokenRow.status,
+              message: `This token is ${tokenRow.status}.`,
+            };
+          }
+
+          const { data: queueRows, error: qErr } = await supabase.rpc('get_doctor_queue_status', {
+            p_doctor_id: tokenRow.doctor_id,
+            p_date: apptDate,
+          });
+
+          if (qErr) {
+            console.error('[queue-agent] get_doctor_queue_status RPC error:', qErr);
+            fatalToolError = `RPC error in get_doctor_queue_status: ${qErr.message}`;
+            return { error: qErr.message };
+          }
+
+          const summary = Array.isArray(queueRows) ? queueRows[0] : queueRows;
+          const nowServingToken = summary?.now_serving_token ?? null;
+          const waitingNums: number[] = Array.isArray(summary?.waiting_token_numbers)
+            ? summary.waiting_token_numbers
+            : [];
+
+          let patientsBeforeMe = 0;
+          if (tokenRow.status === 'Waiting') {
+            const waitingAhead = waitingNums.filter((n) => n < tokenRow.token_number).length;
+            const servingAhead =
+              nowServingToken !== null && nowServingToken < tokenRow.token_number ? 1 : 0;
+            patientsBeforeMe = waitingAhead + servingAhead;
+          }
+
+          return {
+            tokenNumber: tokenRow.token_number,
+            date: apptDate,
+            status: tokenRow.status,
+            nowServing: nowServingToken !== null ? `Token #${nowServingToken}` : 'None yet',
+            patientsBeforeMe,
+            waitingCount: summary?.waiting_count ?? waitingNums.length,
+          };
+        }
+
+        case 'cancel_token': {
+          const tokenId = String(args.token_id || '').trim();
+          if (!UUID_REGEX.test(tokenId)) return { error: 'Invalid token_id UUID.' };
+
+          const { data: tokenRow, error: fetchErr } = await supabase
+            .from('tokens')
+            .select('id, doctor_id, department, appointment_date, date, token_number, status')
+            .eq('id', tokenId)
+            .eq('patient_id', user.id)
+            .maybeSingle();
+
+          if (fetchErr || !tokenRow) {
+            return { error: fetchErr?.message || 'Token not found for your account.' };
+          }
+          if (tokenRow.status !== 'Waiting') {
+            return { error: `Cannot cancel a token with status "${tokenRow.status}".` };
+          }
+
+          const { data: docRow } = await supabase
+            .from('users')
+            .select('name')
+            .eq('id', tokenRow.doctor_id)
+            .maybeSingle();
+
+          const apptDate = String(tokenRow.appointment_date || tokenRow.date);
+          const summary = {
+            tokenId: tokenRow.id,
+            tokenNumber: tokenRow.token_number,
+            doctorName: docRow?.name || 'Doctor',
+            department: tokenRow.department,
+            date: apptDate,
+            displayDate: formatDisplayDate(apptDate),
+          };
+
+          if (!confirmed) {
+            pendingConfirmation = {
+              action: 'cancel_token',
+              params: { token_id: tokenId },
+              summary,
+            };
+            return {
+              status: 'confirmation_required',
+              summary,
+              instruction:
+                'Present this cancellation summary (doctor, department, date, token) and ask the patient to tap Confirm.',
+            };
+          }
+
+          const { data: updatedRow, error: updErr } = await supabase
+            .from('tokens')
+            .update({ status: 'Cancelled', updated_at: new Date().toISOString() })
+            .eq('id', tokenId)
+            .eq('patient_id', user.id)
+            .eq('status', 'Waiting')
+            .select('id, token_number, appointment_date, date, status')
+            .single();
+
+          if (updErr || !updatedRow) {
+            console.error('[queue-agent] cancel_token update error:', updErr);
+            fatalToolError = `Cancel error: ${updErr?.message || 'Failed to cancel token'}`;
+            return { error: fatalToolError };
+          }
+
+          cancelledTokenId = updatedRow.id;
+          return {
+            status: 'cancelled',
+            tokenId: updatedRow.id,
+            tokenNumber: updatedRow.token_number,
+            date: updatedRow.appointment_date || updatedRow.date,
+          };
+        }
+
+        case 'suggest_department': {
+          const symptoms = String(args.symptoms || '').trim();
+          const suggested = String(args.suggested_department || '').trim();
+          const matchedDept =
+            DEPARTMENTS.find((d) => d.toLowerCase() === suggested.toLowerCase()) ||
+            'General Medicine';
+          const isEmergency = Boolean(args.is_emergency) || EMERGENCY_PATTERN.test(symptoms);
+
+          if (isEmergency) {
+            return {
+              isEmergency: true,
+              urgentMessage:
+                'Emergency warning: Symptoms like chest pain, breathing trouble, or heavy bleeding need immediate urgent care. Please go to the hospital Emergency Department immediately. This is not a medical diagnosis.',
+            };
+          }
+
+          return {
+            isEmergency: false,
+            suggestedDepartment: matchedDept,
+            disclaimer: 'This is a suggestion only. This is not a medical diagnosis.',
+          };
+        }
+
+        default: {
+          fatalToolError = `Unknown tool requested: ${name}`;
+          return { error: fatalToolError };
+        }
+      }
+    }
+
+    // If user clicked the Confirm button, run the exact pendingAction deterministically first
+    if (confirmed && pendingAction && typeof pendingAction.action === 'string') {
+      const actionName = pendingAction.action;
+      const actionParams =
+        pendingAction.params && typeof pendingAction.params === 'object'
+          ? (pendingAction.params as Record<string, unknown>)
+          : {};
+
+      if (actionName === 'book_token' || actionName === 'cancel_token') {
+        const directRes = await runTool(actionName, actionParams);
+        if (fatalToolError) {
+          return jsonResponse({ error: fatalToolError, errorType: 'tool_error' }, 500);
+        }
+        if ((directRes as { error?: string }).error) {
+          return jsonResponse({
+            reply: (directRes as { error: string }).error,
+            uiCards: [],
+            pendingConfirmation: null,
+            bookedToken: null,
+            cancelledTokenId: null,
+          });
+        }
+      }
+    }
+
+    const lastUserMsg =
+      [...sanitizedHistory].reverse().find((m) => m.role === 'user')?.content || '';
+    const emergencyDetected = EMERGENCY_PATTERN.test(lastUserMsg);
+
+    const todayWeekday = new Date(
+      Date.UTC(
+        Number(clientToday.slice(0, 4)),
+        Number(clientToday.slice(5, 7)) - 1,
+        Number(clientToday.slice(8, 10))
+      )
+    ).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+
+    const systemPrompt = `You are SmartQueue AI Booking Assistant for patients at SmartQueue Hospital.
+Patient: ${profileRow.name}
+Today's local date: ${clientToday} (${todayWeekday}). Booking window: ${clientToday} to ${maxBookingDate}.
+
+RULES:
+- Never use markdown, tables, asterisks, bullet symbols or headings. Reply in short plain text. When you list doctors, dates or tokens, the app shows them as cards, so write only one short intro line (for example: Here are the cardiology doctors. Please select one) and do NOT repeat the details in text.
+- Reply in the SAME language the patient uses (English or Tanglish), short and friendly.
+- Show ALL times in 12-hour AM/PM format (e.g., "9:00 AM - 1:00 PM", "2:30 PM").
+- NEVER invent doctors, qualifications, timings, dates, token numbers, or queue counts. Use tool outputs only. If a tool returns empty, say so honestly.
+- BEFORE calling book_token or cancel_token, show a short plain confirmation line (doctor, department, appointment date) and ask the patient to tap the Confirm button. Mutations only execute when confirmed=true from the Confirm button.
+- NEVER diagnose illnesses, prescribe medicines, or give medical advice. For symptoms, use suggest_department, state "This is not a medical diagnosis", and for emergency symptoms (chest pain, breathing trouble, heavy bleeding) tell the patient to go to the Emergency Department immediately.
+- Reject requests unrelated to SmartQueue hospital appointments, doctors, or queue tokens politely.
+- Relative dates from today (${clientToday}): "today"/"inaikku" = ${clientToday}, "tomorrow"/"naalaikku" = ${addDaysYMD(clientToday, 1)}.
+${emergencyDetected ? '\nEMERGENCY ALERT: The latest message mentions emergency symptoms. Tell the patient immediately to go to the Emergency Department.' : ''}`;
+
+    const llmMessages: Array<Record<string, unknown>> = [
+      { role: 'system', content: systemPrompt },
+      ...sanitizedHistory,
+    ];
+
+    if (tappedAction?.type === 'select_doctor' && UUID_REGEX.test(String(tappedAction.doctor_id || ''))) {
+      llmMessages.push({
+        role: 'system',
+        content: `UI Card Selection: The patient selected doctor "${tappedAction.doctor_name || ''}" with exact doctor_id="${tappedAction.doctor_id}" in department "${tappedAction.department || ''}". Call list_available_dates(doctor_id="${tappedAction.doctor_id}") now.`,
+      });
+    } else if (
+      tappedAction?.type === 'select_date' &&
+      UUID_REGEX.test(String(tappedAction.doctor_id || '')) &&
+      DATE_YMD_REGEX.test(String(tappedAction.date || ''))
+    ) {
+      llmMessages.push({
+        role: 'system',
+        content: `UI Chip Selection: The patient selected date "${tappedAction.displayDate || tappedAction.date}" (exact date="${tappedAction.date}") for doctor "${tappedAction.doctor_name || ''}" (exact doctor_id="${tappedAction.doctor_id}"). Call book_token(doctor_id="${tappedAction.doctor_id}", date="${tappedAction.date}") now to trigger the confirmation prompt.`,
+      });
+    } else if (selectionContext && UUID_REGEX.test(String(selectionContext.doctor_id || ''))) {
+      const selDatePart = DATE_YMD_REGEX.test(String(selectionContext.date || ''))
+        ? `, selected date="${selectionContext.date}"`
+        : '';
+      llmMessages.push({
+        role: 'system',
+        content: `Active UI selection context: doctor_id="${selectionContext.doctor_id}" (${selectionContext.doctor_name || 'Doctor'}${selectionContext.department ? `, ${selectionContext.department}` : ''})${selDatePart}. Always use these exact IDs/dates when referring to the selected doctor or date.`,
+      });
+    }
+
+    if (bookedToken) {
+      llmMessages.push({
+        role: 'system',
+        content: `Confirmed booking succeeded in Supabase: ${JSON.stringify(bookedToken)}. Summarize the booked token concisely in the user's language.`,
+      });
+    } else if (cancelledTokenId) {
+      llmMessages.push({
+        role: 'system',
+        content: `Confirmed cancellation succeeded in Supabase for token ${cancelledTokenId}. Confirm politely in the user's language.`,
+      });
+    }
+
+    let activeModel = GROQ_MODEL;
+
+    async function pickEnabledGroqModel(excludedModel: string): Promise<{ model: string | null; available: string[] }> {
+      try {
+        const modelsRes = await fetch(GROQ_MODELS_ENDPOINT, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${groqApiKey}` },
+        });
+        if (!modelsRes.ok) return { model: null, available: [] };
+        const modelsJson = await modelsRes.json();
+        const available: string[] = Array.isArray(modelsJson?.data)
+          ? modelsJson.data
+              .filter((m: { id?: string; active?: boolean }) => m?.id && m.active !== false)
+              .map((m: { id: string }) => m.id)
+          : [];
+        console.log('[queue-agent] Enabled Groq models for key:', JSON.stringify(available));
+
+        const preferred = FALLBACK_TOOL_MODELS.find(
+          (candidate) => candidate !== excludedModel && available.includes(candidate)
+        );
+        if (preferred) return { model: preferred, available };
+
+        const anyChat = available.find(
+          (id) =>
+            id !== excludedModel &&
+            !/whisper|tts|guard|safeguard|orpheus|playai/i.test(id)
+        );
+        return { model: anyChat || null, available };
+      } catch (err) {
+        console.error('[queue-agent] Failed to fetch /v1/models:', err);
+        return { model: null, available: [] };
+      }
+    }
+
+    let finalReply = '';
+
+    for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
+      const requestBody = (modelToUse: string) =>
+        JSON.stringify({
+          model: modelToUse,
+          messages: llmMessages,
+          tools: bookedToken || cancelledTokenId ? undefined : TOOL_DEFINITIONS,
+          tool_choice: bookedToken || cancelledTokenId ? undefined : 'auto',
+          temperature: 0.2,
+          max_tokens: 2000,
+        });
+
+      console.log(`[queue-agent] Calling Groq step ${step + 1}/${MAX_TOOL_STEPS} with model:`, activeModel);
+      let groqRes = await fetch(GROQ_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: requestBody(activeModel),
+      });
+
+      console.log('[queue-agent] Groq response status:', groqRes.status);
+
+      // If primary model is disabled/unavailable (404), query enabled models on this Groq key and retry once
+      if (groqRes.status === 404) {
+        const { model: fallbackModel, available } = await pickEnabledGroqModel(activeModel);
+        if (fallbackModel) {
+          console.log('[queue-agent] Switching to enabled Groq model:', fallbackModel);
+          activeModel = fallbackModel;
+          groqRes = await fetch(GROQ_ENDPOINT, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${groqApiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: requestBody(activeModel),
+          });
+          console.log('[queue-agent] Groq retry response status:', groqRes.status);
+        } else if (available.length > 0) {
+          console.log('[queue-agent] No compatible chat model found among:', available);
+        }
+      }
+
+      if (!groqRes.ok) {
+        const errBody = await groqRes.text().catch(() => '');
+        let detailText = errBody;
+        try {
+          const parsedErr = JSON.parse(errBody);
+          detailText =
+            parsedErr?.error?.message ||
+            (typeof parsedErr?.error === 'string' ? parsedErr.error : errBody);
+        } catch {
+          // Keep plain errBody text
+        }
+        detailText = String(detailText || 'Groq request failed').slice(0, 500);
+
+        const errorPayload = {
+          error: 'Groq error',
+          status: groqRes.status,
+          details: detailText,
+          errorType: 'model_error',
+        };
+        console.log('[queue-agent] Groq API failure:', JSON.stringify(errorPayload));
+
+        const outStatus = groqRes.status >= 400 && groqRes.status <= 599 ? groqRes.status : 502;
+        return jsonResponse(errorPayload, outStatus);
+      }
+
+      const groqJson = await groqRes.json();
+      const assistantMsg = groqJson?.choices?.[0]?.message;
+      if (!assistantMsg) {
+        return jsonResponse(
+          {
+            error: 'Groq error',
+            status: 502,
+            details: 'Model returned an empty response.',
+            errorType: 'model_error',
+          },
+          502
+        );
+      }
+
+      const toolCalls = Array.isArray(assistantMsg.tool_calls) ? assistantMsg.tool_calls : [];
+      if (toolCalls.length === 0) {
+        finalReply = String(assistantMsg.content || '').trim();
+        break;
+      }
+
+      llmMessages.push({
+        role: 'assistant',
+        content: assistantMsg.content ?? null,
+        tool_calls: toolCalls,
+      });
+
+      for (const tc of toolCalls) {
+        const fnName = tc?.function?.name;
+        let fnArgs: Record<string, unknown> = {};
+        try {
+          fnArgs = tc?.function?.arguments ? JSON.parse(tc.function.arguments) : {};
+        } catch {
+          fnArgs = {};
+        }
+
+        const toolResult = await runTool(fnName, fnArgs);
+        if (fatalToolError) {
+          return jsonResponse(
+            {
+              error: 'Tool error',
+              status: 500,
+              details: fatalToolError,
+              errorType: 'tool_error',
+            },
+            500
+          );
+        }
+
+        llmMessages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: JSON.stringify(toolResult),
+        });
+      }
+    }
+
+    if (!finalReply) {
+      finalReply =
+        'I reached the maximum tool steps for this request. Please clarify the department, doctor, or date you would like.';
+    }
+
+    console.log('[queue-agent] Completed successfully, uiCards:', uiCards.length);
+    return jsonResponse({
+      reply: finalReply,
+      uiCards,
+      pendingConfirmation,
+      bookedToken,
+      cancelledTokenId,
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Unexpected server error';
+    console.error('[queue-agent] Unhandled error:', error);
+    return jsonResponse({ error: msg }, 500);
+  }
+});

@@ -1,6 +1,6 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const { getSupabase } = require('../config/supabase');
+const { getSupabase, createAnonClient } = require('../config/supabase');
 const { mapUser, toHttpError } = require('../utils/mappers');
 
 /**
@@ -11,6 +11,60 @@ const generateToken = (user) => {
   return jwt.sign({ id: user._id, role: user.role }, secret, {
     expiresIn: '7d',
   });
+};
+
+/**
+ * Mint an RLS-compatible Supabase Auth session (access_token + refresh_token)
+ * matching the verified public.users UUID (auth.uid() === user._id).
+ */
+const issueSupabaseSession = async (user) => {
+  if (!user?._id || !user?.email) return null;
+  const adminClient = getSupabase();
+  const anonClient = createAnonClient();
+  if (!adminClient || !anonClient) return null;
+
+  try {
+    const { error: createErr } = await adminClient.auth.admin.createUser({
+      id: user._id,
+      email: user.email,
+      email_confirm: true,
+      user_metadata: { role: user.role, name: user.name },
+    });
+
+    if (
+      createErr &&
+      createErr.code !== 'email_exists' &&
+      !/already/i.test(createErr.message || '')
+    ) {
+      console.warn('Supabase auth bridge createUser warning:', createErr.message);
+    }
+
+    const { data: linkData, error: linkErr } = await adminClient.auth.admin.generateLink({
+      type: 'magiclink',
+      email: user.email,
+    });
+    if (linkErr || !linkData?.properties?.hashed_token) {
+      console.warn('Supabase auth bridge generateLink warning:', linkErr?.message);
+      return null;
+    }
+
+    const { data: otpData, error: otpErr } = await anonClient.auth.verifyOtp({
+      token_hash: linkData.properties.hashed_token,
+      type: 'magiclink',
+    });
+    if (otpErr || !otpData?.session?.access_token) {
+      console.warn('Supabase auth bridge verifyOtp warning:', otpErr?.message);
+      return null;
+    }
+
+    return {
+      access_token: otpData.session.access_token,
+      refresh_token: otpData.session.refresh_token,
+    };
+  } catch (err) {
+    console.warn('Supabase auth bridge error:', err.message);
+    return null;
+  }
 };
 
 /**
@@ -110,8 +164,17 @@ const register = async (req, res, next) => {
 
     const user = mapUser(createdRow);
     const token = generateToken(user);
+    const supabaseSession = await issueSupabaseSession(user);
 
-    res.status(201).json({ token, user });
+    res.status(201).json({
+      token,
+      supabaseSession,
+      supabaseConfig: {
+        url: process.env.SUPABASE_URL || '',
+        publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || '',
+      },
+      user,
+    });
   } catch (error) {
     next(error);
   }
@@ -159,8 +222,17 @@ const login = async (req, res, next) => {
 
     const user = mapUser(userRow);
     const token = generateToken(user);
+    const supabaseSession = await issueSupabaseSession(user);
 
-    res.status(200).json({ token, user });
+    res.status(200).json({
+      token,
+      supabaseSession,
+      supabaseConfig: {
+        url: process.env.SUPABASE_URL || '',
+        publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || '',
+      },
+      user,
+    });
   } catch (error) {
     next(error);
   }
@@ -172,7 +244,15 @@ const login = async (req, res, next) => {
  * @access  Private
  */
 const getMe = async (req, res) => {
-  res.status(200).json({ user: req.user });
+  const supabaseSession = await issueSupabaseSession(req.user);
+  res.status(200).json({
+    user: req.user,
+    supabaseSession,
+    supabaseConfig: {
+      url: process.env.SUPABASE_URL || '',
+      publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || '',
+    },
+  });
 };
 
 module.exports = { register, login, getMe };

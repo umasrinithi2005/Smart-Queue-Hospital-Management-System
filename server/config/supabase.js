@@ -5,6 +5,7 @@ dotenv.config();
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY;
+const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
 
 let supabase = null;
 
@@ -18,6 +19,19 @@ if (!supabaseUrl || !supabaseSecretKey) {
     },
   });
 }
+
+/**
+ * Create a short-lived publishable/anon Supabase client for Auth OTP session bridging.
+ */
+const createAnonClient = () => {
+  if (!supabaseUrl || !supabasePublishableKey) return null;
+  return createClient(supabaseUrl, supabasePublishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+};
 
 /**
  * Return the configured Supabase client or throw a clear 503 error.
@@ -53,4 +67,4 @@ const checkSupabaseConnection = async () => {
   }
 };
 
-module.exports = { supabase, getSupabase, checkSupabaseConnection };
+module.exports = { supabase, getSupabase, createAnonClient, checkSupabaseConnection };
