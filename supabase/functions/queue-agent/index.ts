@@ -538,6 +538,22 @@ const TOOL_DEFINITIONS = [
   {
     type: 'function',
     function: {
+      name: 'reschedule_token',
+      description:
+        'Reschedule a Waiting or Upcoming token owned by the logged-in patient to a new available date (YYYY-MM-DD, maximum 2 reschedules per token). Requests user confirmation first unless confirmed=true was sent from the Confirm button.',
+      parameters: {
+        type: 'object',
+        properties: {
+          token_id: { type: 'string', description: 'UUID of the token to reschedule.' },
+          new_date: { type: 'string', description: 'New appointment date in YYYY-MM-DD format.' },
+        },
+        required: ['token_id', 'new_date'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'suggest_department',
       description:
         'Map patient symptoms to one of the 10 departments as a guidance suggestion only (never a medical diagnosis).',
@@ -694,6 +710,7 @@ Deno.serve(async (req: Request) => {
 
     let pendingConfirmation: Record<string, unknown> | null = null;
     let bookedToken: Record<string, unknown> | null = null;
+    let rescheduledToken: Record<string, unknown> | null = null;
     let cancelledTokenId: string | null = null;
     let fatalToolError: string | null = null;
     const uiCards: Array<Record<string, unknown>> = [];
@@ -723,8 +740,9 @@ Deno.serve(async (req: Request) => {
 
           let query = supabase
             .from('users')
-            .select('id, name, department, qualification, available_timings')
+            .select('id, name, department, qualification, available_timings, is_available')
             .eq('role', 'doctor')
+            .eq('is_available', true)
             .order('name', { ascending: true });
 
           if (deptInput) {
@@ -767,7 +785,8 @@ Deno.serve(async (req: Request) => {
             const { data: allDeptRows } = await supabase
               .from('users')
               .select('department')
-              .eq('role', 'doctor');
+              .eq('role', 'doctor')
+              .eq('is_available', true);
             availableDepartmentsWithDoctors = Array.from(
               new Set((allDeptRows || []).map((r) => r.department).filter(Boolean))
             );
@@ -800,7 +819,7 @@ Deno.serve(async (req: Request) => {
 
           const { data: docRow, error: docErr } = await supabase
             .from('users')
-            .select('id, name, department, available_timings')
+            .select('id, name, department, available_timings, is_available')
             .eq('id', doctorId)
             .eq('role', 'doctor')
             .maybeSingle();
@@ -812,6 +831,9 @@ Deno.serve(async (req: Request) => {
           }
           if (!docRow) {
             return { error: 'Doctor not found.' };
+          }
+          if (docRow.is_available === false) {
+            return { error: `${docRow.name} is currently on leave and not accepting bookings.` };
           }
 
           const { data: countRows, error: countErr } = await supabase.rpc(
@@ -911,13 +933,17 @@ Deno.serve(async (req: Request) => {
 
           const { data: docRow, error: docErr } = await supabase
             .from('users')
-            .select('id, name, department, available_timings')
+            .select('id, name, department, available_timings, is_available')
             .eq('id', doctorId)
             .eq('role', 'doctor')
             .maybeSingle();
 
           if (docErr || !docRow) {
             return { error: docErr?.message || 'Doctor not found.' };
+          }
+
+          if (docRow.is_available === false) {
+            return { error: `${docRow.name} is currently on leave and is not accepting new bookings.` };
           }
 
           const dayCheck = isDoctorAvailableOnDate(docRow.available_timings, date);
@@ -1209,6 +1235,142 @@ Deno.serve(async (req: Request) => {
           };
         }
 
+        case 'reschedule_token': {
+          const tokenId = String(args.token_id || '').trim();
+          const newDate = String(args.new_date || '').trim();
+
+          if (!UUID_REGEX.test(tokenId)) return { error: 'Invalid token_id UUID.' };
+          if (!DATE_YMD_REGEX.test(newDate)) return { error: 'Invalid new_date. Use YYYY-MM-DD.' };
+          if (newDate < clientToday) return { error: 'Cannot reschedule a token to a past date.' };
+          if (newDate > maxBookingDate) {
+            return { error: `Rescheduling is allowed only from ${clientToday} to ${maxBookingDate}.` };
+          }
+
+          const { data: tokenRow, error: fetchErr } = await supabase
+            .from('tokens')
+            .select(
+              'id, doctor_id, department, appointment_date, date, token_number, status, reschedule_count'
+            )
+            .eq('id', tokenId)
+            .eq('patient_id', user.id)
+            .maybeSingle();
+
+          if (fetchErr || !tokenRow) {
+            return { error: fetchErr?.message || 'Token not found for your account.' };
+          }
+          if (tokenRow.status !== 'Waiting') {
+            return {
+              error: `Only Waiting or Upcoming tokens can be rescheduled (current status: "${tokenRow.status}").`,
+            };
+          }
+          if (Number(tokenRow.reschedule_count || 0) >= 2) {
+            return {
+              error: 'Reschedule limit reached: each token can only be rescheduled up to 2 times.',
+            };
+          }
+
+          const currentApptDate = String(tokenRow.appointment_date || tokenRow.date);
+          if (newDate === currentApptDate) {
+            return { error: 'Please select a different date from the current appointment date.' };
+          }
+
+          const { data: docRow, error: docErr } = await supabase
+            .from('users')
+            .select('id, name, department, available_timings, is_available')
+            .eq('id', tokenRow.doctor_id)
+            .eq('role', 'doctor')
+            .maybeSingle();
+
+          if (docErr || !docRow) {
+            return { error: docErr?.message || 'Doctor not found.' };
+          }
+          if (docRow.is_available === false) {
+            return {
+              error: `${docRow.name} is currently on leave and cannot accept rescheduled appointments.`,
+            };
+          }
+
+          const dayCheck = isDoctorAvailableOnDate(docRow.available_timings, newDate);
+          if (!dayCheck.available) {
+            return { error: dayCheck.reason };
+          }
+
+          const { data: dupRows } = await supabase
+            .from('tokens')
+            .select('id, token_number')
+            .eq('patient_id', user.id)
+            .eq('doctor_id', tokenRow.doctor_id)
+            .eq('appointment_date', newDate)
+            .in('status', ['Waiting', 'In Progress'])
+            .limit(1);
+
+          if (dupRows && dupRows.length > 0) {
+            return {
+              error: `You already have an active token (#${dupRows[0].token_number}) with ${docRow.name} on ${formatDisplayDate(newDate)}.`,
+            };
+          }
+
+          const summary = {
+            tokenId: tokenRow.id,
+            tokenNumber: tokenRow.token_number,
+            doctorName: docRow.name,
+            department: tokenRow.department,
+            oldDate: currentApptDate,
+            oldDisplayDate: formatDisplayDate(currentApptDate),
+            date: newDate,
+            displayDate: formatDisplayDate(newDate),
+            clinicTimings: formatAvailableTimings12h(docRow.available_timings),
+          };
+
+          if (!confirmed) {
+            pendingConfirmation = {
+              action: 'reschedule_token',
+              params: { token_id: tokenId, new_date: newDate },
+              summary,
+            };
+            return {
+              status: 'confirmation_required',
+              summary,
+              instruction:
+                'Present this reschedule summary (doctor, department, old date to new date) clearly and ask the patient to tap Confirm.',
+            };
+          }
+
+          const { data: rpcToken, error: rpcErr } = await supabase.rpc('reschedule_token', {
+            p_token_id: tokenId,
+            p_new_date: newDate,
+            p_client_today: clientToday,
+          });
+
+          if (rpcErr || !rpcToken) {
+            console.error('[queue-agent] reschedule_token RPC error:', rpcErr);
+            if (rpcErr?.code === '23505') {
+              return { error: 'You already have an active token with this doctor on the selected date.' };
+            }
+            if (rpcErr?.code === 'P0001') {
+              return { error: rpcErr.message };
+            }
+            fatalToolError = `Reschedule RPC error: ${rpcErr?.message || 'Failed to reschedule token'}`;
+            return { error: fatalToolError };
+          }
+
+          const apptDate = String(rpcToken.appointment_date || rpcToken.date);
+          rescheduledToken = {
+            _id: rpcToken.id,
+            tokenNumber: rpcToken.token_number,
+            department: rpcToken.department,
+            date: apptDate,
+            displayDate: formatDisplayDate(apptDate),
+            rescheduledFromDate: rpcToken.rescheduled_from_date || currentApptDate,
+            rescheduleCount: Number(rpcToken.reschedule_count || 1),
+            status: apptDate > clientToday ? 'Upcoming' : rpcToken.status,
+            doctorName: docRow.name,
+            clinicTimings: formatAvailableTimings12h(docRow.available_timings),
+          };
+
+          return { status: 'rescheduled', token: rescheduledToken };
+        }
+
         case 'suggest_department': {
           const symptoms = String(args.symptoms || '').trim();
           const suggested = String(args.suggested_department || '').trim();
@@ -1217,11 +1379,12 @@ Deno.serve(async (req: Request) => {
           const isEmergency =
             Boolean(args.is_emergency) || EMERGENCY_PATTERN.test(combinedText);
 
-          // Check real Supabase doctor registration availability for primary & fallback departments
+          // Check real Supabase available doctor registration for primary & fallback departments
           const { data: registeredDocRows, error: docLookupErr } = await supabase
             .from('users')
             .select('department')
-            .eq('role', 'doctor');
+            .eq('role', 'doctor')
+            .eq('is_available', true);
 
           if (docLookupErr) {
             console.error('[queue-agent] suggest_department doctor lookup error:', docLookupErr);
@@ -1283,7 +1446,11 @@ Deno.serve(async (req: Request) => {
           ? (pendingAction.params as Record<string, unknown>)
           : {};
 
-      if (actionName === 'book_token' || actionName === 'cancel_token') {
+      if (
+        actionName === 'book_token' ||
+        actionName === 'cancel_token' ||
+        actionName === 'reschedule_token'
+      ) {
         const directRes = await runTool(actionName, actionParams);
         if (fatalToolError) {
           return jsonResponse({ error: fatalToolError, errorType: 'tool_error' }, 500);
@@ -1294,6 +1461,7 @@ Deno.serve(async (req: Request) => {
             uiCards: [],
             pendingConfirmation: null,
             bookedToken: null,
+            rescheduledToken: null,
             cancelledTokenId: null,
           });
         }
@@ -1324,7 +1492,7 @@ RULES:
 - SYMPTOMS & DISEASES: When the patient mentions any symptom, pain, or condition (e.g., chest pain, stomach pain, knee pain, skin rash, sugar, BP, fever), ALWAYS call suggest_department first. Answer in 2 or 3 short plain sentences: state the primary department name, the one-line reason, the disclaimer "This is not a medical diagnosis, the doctor will examine you", and ask "Shall I show the <department> doctors?". If the patient says yes, call list_doctors for that department.
 - EMERGENCY SYMPTOMS: If isEmergency is true (chest pain, breathing trouble, heavy bleeding, unconsciousness, stroke signs like face drooping/sudden weakness/slurred speech, or severe injuries), FIRST say clearly: "${EMERGENCY_WARNING_TEXT}" THEN still give the primary department (e.g. Cardiology for chest pain), the reason, the disclaimer, and ask "Shall I show the <department> doctors?".
 - NEVER diagnose illnesses, never name medicines or treatments, and never say the patient has a particular disease.
-- BEFORE calling book_token or cancel_token, show a short plain confirmation line (doctor, department, appointment date) and ask the patient to tap the Confirm button. Mutations only execute when confirmed=true from the Confirm button.
+- BEFORE calling book_token, reschedule_token, or cancel_token, show a short plain confirmation line (doctor, department, appointment date) and ask the patient to tap the Confirm button. Mutations only execute when confirmed=true from the Confirm button. Doctors with is_available = false are on leave and cannot be booked or rescheduled onto.
 - Reject requests unrelated to SmartQueue hospital appointments, doctors, or queue tokens politely.
 - Relative dates from today (${clientToday}): "today"/"inaikku" = ${clientToday}, "tomorrow"/"naalaikku" = ${addDaysYMD(clientToday, 1)}.
 ${emergencyDetected ? `\nEMERGENCY ALERT: The latest message mentions urgent/emergency symptoms. Call suggest_department right now, start your reply with "${EMERGENCY_WARNING_TEXT}", and then provide the department, reason, disclaimer, and offer to show the doctors.` : ''}`;
@@ -1376,6 +1544,11 @@ ${emergencyDetected ? `\nEMERGENCY ALERT: The latest message mentions urgent/eme
         role: 'system',
         content: `Confirmed booking succeeded in Supabase: ${JSON.stringify(bookedToken)}. Summarize the booked token concisely in the user's language.`,
       });
+    } else if (rescheduledToken) {
+      llmMessages.push({
+        role: 'system',
+        content: `Confirmed reschedule succeeded in Supabase: ${JSON.stringify(rescheduledToken)}. Summarize the new date and new token number concisely in the user's language.`,
+      });
     } else if (cancelledTokenId) {
       llmMessages.push({
         role: 'system',
@@ -1424,8 +1597,8 @@ ${emergencyDetected ? `\nEMERGENCY ALERT: The latest message mentions urgent/eme
         JSON.stringify({
           model: modelToUse,
           messages: llmMessages,
-          tools: bookedToken || cancelledTokenId ? undefined : TOOL_DEFINITIONS,
-          tool_choice: bookedToken || cancelledTokenId ? undefined : 'auto',
+          tools: bookedToken || rescheduledToken || cancelledTokenId ? undefined : TOOL_DEFINITIONS,
+          tool_choice: bookedToken || rescheduledToken || cancelledTokenId ? undefined : 'auto',
           temperature: 0.2,
           max_tokens: 2000,
         });
@@ -1554,6 +1727,7 @@ ${emergencyDetected ? `\nEMERGENCY ALERT: The latest message mentions urgent/eme
       uiCards,
       pendingConfirmation,
       bookedToken,
+      rescheduledToken,
       cancelledTokenId,
     });
   } catch (error) {

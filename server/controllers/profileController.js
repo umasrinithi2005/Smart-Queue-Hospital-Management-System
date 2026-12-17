@@ -27,6 +27,8 @@ const updateProfile = async (req, res, next) => {
       department,
       qualification,
       availableTimings,
+      isAvailable,
+      leaveNote,
     } = req.body;
 
     const updates = {
@@ -63,6 +65,12 @@ const updateProfile = async (req, res, next) => {
       if (qualification !== undefined) updates.qualification = String(qualification).trim();
       if (availableTimings !== undefined) {
         updates.available_timings = String(availableTimings).trim();
+      }
+      if (isAvailable !== undefined) {
+        updates.is_available = Boolean(isAvailable);
+      }
+      if (leaveNote !== undefined) {
+        updates.leave_note = String(leaveNote || '').trim();
       }
     }
 

@@ -85,7 +85,7 @@ const createReport = async (req, res, next) => {
         advice: String(advice || '').trim(),
       })
       .select(
-        '*, patient:patient_id(id, name, age, gender, phone), doctor:doctor_id(id, name, department, qualification), token:token_id(id, token_number, date, department, status)'
+        '*, patient:patient_id(id, name, age, gender, phone), doctor:doctor_id(id, name, department, qualification), token:token_id(id, token_number, appointment_date, date, department, status)'
       )
       .single();
 
@@ -110,7 +110,7 @@ const getMyReports = async (req, res, next) => {
     const { data: rows, error } = await supabase
       .from('reports')
       .select(
-        '*, doctor:doctor_id(id, name, department, qualification), token:token_id(id, token_number, date, department, status)'
+        '*, patient:patient_id(id, name, age, gender), doctor:doctor_id(id, name, department, qualification), token:token_id(id, token_number, appointment_date, date, department, status)'
       )
       .eq('patient_id', req.user._id)
       .order('created_at', { ascending: false });

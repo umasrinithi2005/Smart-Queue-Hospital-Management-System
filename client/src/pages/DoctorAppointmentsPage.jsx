@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import DoctorAvailabilityToggle from '../components/DoctorAvailabilityToggle';
 import DoctorLayout from '../components/DoctorLayout';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -179,17 +180,20 @@ export default function DoctorAppointmentsPage() {
 
   return (
     <DoctorLayout>
-      {/* Top Header with Date Selector */}
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
-        <div className="flex flex-col gap-gutter-xs">
-          <h1 className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance">
-            {isTodaySelected
-              ? `Today's queue for ${doctorDisplayName}`
-              : `Appointments for ${doctorDisplayName}`}
-          </h1>
-          <p className="font-body text-body-lg text-on-surface-variant tabular-nums">
-            {user?.department || 'Department not set'} • {selectedDateLabel}
-          </p>
+      {/* Top Header with Availability Toggle & Date Selector */}
+      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-gutter-md">
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="flex flex-col gap-gutter-xs">
+            <h1 className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance">
+              {isTodaySelected
+                ? `Today's queue for ${doctorDisplayName}`
+                : `Appointments for ${doctorDisplayName}`}
+            </h1>
+            <p className="font-body text-body-lg text-on-surface-variant tabular-nums">
+              {user?.department || 'Department not set'} • {selectedDateLabel}
+            </p>
+          </div>
+          <DoctorAvailabilityToggle />
         </div>
 
         <div className="flex items-end gap-gutter-sm">

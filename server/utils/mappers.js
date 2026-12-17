@@ -14,6 +14,8 @@ const mapUser = (row, { includePassword = false } = {}) => {
     department: row.department || '',
     qualification: row.qualification || '',
     availableTimings: row.available_timings || '',
+    isAvailable: row.is_available !== false,
+    leaveNote: row.leave_note || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -46,6 +48,8 @@ const mapToken = (row) => {
     appointmentDate: resolvedDate,
     tokenNumber: row.token_number,
     status: row.status,
+    rescheduledFromDate: row.rescheduled_from_date || null,
+    rescheduleCount: Number(row.reschedule_count || 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

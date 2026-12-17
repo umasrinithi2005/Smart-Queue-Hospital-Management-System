@@ -36,12 +36,22 @@ export default function PatientHomePage() {
   const dateOptions = useMemo(() => getUpcomingDateOptions(7), []);
 
   const [selectedDepartment, setSelectedDepartment] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [doctors, setDoctors] = useState([]);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [selectedDate, setSelectedDate] = useState('');
 
   const [loadingDoctors, setLoadingDoctors] = useState(false);
   const [doctorsError, setDoctorsError] = useState('');
+
+  // Debounce search text by 300ms for Supabase doctor search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   const [loadingDateStats, setLoadingDateStats] = useState(false);
   const [dateStatsError, setDateStatsError] = useState('');
@@ -147,18 +157,25 @@ export default function PatientHomePage() {
     };
   }, [selectedDoctor?._id, selectedDate, queueRefreshTick]);
 
-  const retryFetchDoctors = useCallback(async (department) => {
-    if (!department) return;
+  const hasDoctorQuery = Boolean(selectedDepartment || debouncedSearch);
+
+  const retryFetchDoctors = useCallback(async (department, search) => {
+    if (!department && !search) return;
     setLoadingDoctors(true);
     setDoctorsError('');
     try {
-      const { data } = await api.get('/doctors', { params: { department } });
+      const { data } = await api.get('/doctors', {
+        params: {
+          department: department || undefined,
+          search: search || undefined,
+        },
+      });
       setDoctors(data.doctors || []);
     } catch (error) {
       const message =
         error.response?.data?.message ||
         error.message ||
-        'Unable to load doctors for this department.';
+        'Unable to load doctors right now.';
       console.error('Supabase doctors fetch error:', message, error);
       setDoctorsError(message);
       setDoctors([]);
@@ -167,18 +184,28 @@ export default function PatientHomePage() {
     }
   }, []);
 
-  // Fetch doctors whenever a department is chosen
+  // Fetch available doctors from Supabase whenever department or debounced search changes
   useEffect(() => {
-    if (!selectedDepartment) {
-      return undefined;
-    }
-
     let active = true;
 
     const loadDoctors = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      if (!selectedDepartment && !debouncedSearch) {
+        setDoctors([]);
+        setLoadingDoctors(false);
+        setDoctorsError('');
+        return;
+      }
+
+      setLoadingDoctors(true);
       try {
         const { data } = await api.get('/doctors', {
-          params: { department: selectedDepartment },
+          params: {
+            department: selectedDepartment || undefined,
+            search: debouncedSearch || undefined,
+          },
         });
         if (!active) return;
 
@@ -189,7 +216,7 @@ export default function PatientHomePage() {
         const message =
           error.response?.data?.message ||
           error.message ||
-          'Unable to load doctors for this department.';
+          'Unable to load doctors right now.';
         console.error('Supabase doctors fetch error:', message, error);
         setDoctorsError(message);
         setDoctors([]);
@@ -202,7 +229,7 @@ export default function PatientHomePage() {
     return () => {
       active = false;
     };
-  }, [selectedDepartment]);
+  }, [selectedDepartment, debouncedSearch]);
 
   const handleDepartmentChange = (e) => {
     const nextDepartment = e.target.value;
@@ -215,7 +242,18 @@ export default function PatientHomePage() {
     setDoctorsError('');
     setBookingError('');
     setBookingSuccess('');
-    setLoadingDoctors(Boolean(nextDepartment));
+    setLoadingDoctors(Boolean(nextDepartment || debouncedSearch));
+  };
+
+  const handleClearSearch = () => {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setSelectedDoctor(null);
+    setSelectedDate('');
+    setDateBookedCount(null);
+    setDateStatsError('');
+    setBookingError('');
+    setBookingSuccess('');
   };
 
   const handleSelectDoctor = (doctor) => {
@@ -249,7 +287,7 @@ export default function PatientHomePage() {
     setBookingError('');
     setBookingSuccess('');
 
-    if (!selectedDepartment || !selectedDoctor || !selectedDate) return;
+    if (!effectiveDepartment || !selectedDoctor || !selectedDate) return;
 
     const currentToday = getLocalTodayDateString();
     const dateCheck = evaluateDateForDoctor(
@@ -266,14 +304,14 @@ export default function PatientHomePage() {
     try {
       const { data } = await api.post('/tokens', {
         doctorId: selectedDoctor._id,
-        department: selectedDepartment,
+        department: effectiveDepartment,
         date: selectedDate,
         today: currentToday,
       });
 
       const bookedToken = data.token;
       setBookingSuccess(
-        `Token #${bookedToken.tokenNumber} booked with ${selectedDoctor.name} (${selectedDepartment}) for ${formatDisplayDate(bookedToken.date)}. Redirecting to Tokens...`
+        `Token #${bookedToken.tokenNumber} booked with ${selectedDoctor.name} (${effectiveDepartment}) for ${formatDisplayDate(bookedToken.date)}. Redirecting to Tokens...`
       );
 
       redirectTimerRef.current = setTimeout(() => {
@@ -303,9 +341,11 @@ export default function PatientHomePage() {
     [selectedDoctor]
   );
 
+  const effectiveDepartment = selectedDepartment || selectedDoctor?.department || '';
+
   const isBookDisabled =
     bookingLoading ||
-    !selectedDepartment ||
+    !effectiveDepartment ||
     !selectedDoctor ||
     !selectedDate ||
     !selectedDateEval.available;
@@ -393,44 +433,94 @@ export default function PatientHomePage() {
                 </p>
             </div>
 
-            {/* Department Dropdown */}
-            <label className="flex flex-col gap-gutter-xs w-full md:w-72">
-              <span className="font-label text-label-md text-on-surface">Department</span>
-              <select
-                id="department-filter"
-                value={selectedDepartment}
-                onChange={handleDepartmentChange}
-                className="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change"
-              >
-                <option value="">Select a department</option>
-                {DEPARTMENTS.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {/* Department Dropdown & Doctor Search Box */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm w-full md:w-auto md:min-w-[540px]">
+              <label className="flex flex-col gap-gutter-xs w-full">
+                <span className="font-label text-label-md text-on-surface">
+                  Search doctor
+                </span>
+                <div className="relative flex items-center">
+                  <span
+                    aria-hidden="true"
+                    className="material-symbols-outlined absolute left-gutter-md text-outline pointer-events-none"
+                  >
+                    search
+                  </span>
+                  <input
+                    id="doctor-search-input"
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="Search doctor by name or department"
+                    aria-label="Search doctor by name or department"
+                    className="w-full min-h-[52px] pl-12 pr-11 py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change"
+                  />
+                  {searchInput && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      aria-label="Clear doctor search"
+                      className="absolute right-1.5 inline-flex items-center justify-center w-9 h-9 rounded-full text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        close
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </label>
+
+              <label className="flex flex-col gap-gutter-xs w-full">
+                <span className="font-label text-label-md text-on-surface">Department</span>
+                <select
+                  id="department-filter"
+                  value={selectedDepartment}
+                  onChange={handleDepartmentChange}
+                  className="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change"
+                >
+                  <option value="">All / Select a department</option>
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
 
           {/* Step 2: Doctor Selection Section */}
           <div
-            aria-disabled={!selectedDepartment}
-            className={!selectedDepartment ? 'opacity-60 pointer-events-none select-none' : ''}
+            aria-disabled={!hasDoctorQuery}
+            className={!hasDoctorQuery ? 'opacity-60 pointer-events-none select-none' : ''}
           >
-            {/* Disabled Prompt Until Department Chosen */}
-            {!selectedDepartment && (
+            {/* Disabled Prompt Until Department or Search Entered */}
+            {!hasDoctorQuery && (
               <div className="rounded border border-dashed border-outline-variant bg-surface-container-low p-gutter-xl text-center flex flex-col items-center gap-gutter-sm">
                 <span className="material-symbols-outlined text-3xl text-outline" aria-hidden="true">
                   medical_services
                 </span>
                 <p className="font-title text-title-md text-on-surface-variant">
-                  Select a department to see doctors
+                  Select a department or search to see doctors
+                </p>
+              </div>
+            )}
+
+            {/* Result Count */}
+            {hasDoctorQuery && !loadingDoctors && !doctorsError && (
+              <div className="flex items-center justify-between gap-gutter-sm mb-gutter-sm">
+                <p
+                  id="doctor-search-count"
+                  role="status"
+                  className="font-label text-label-md text-on-surface-variant tabular-nums"
+                >
+                  {doctors.length === 1 ? '1 doctor found' : `${doctors.length} doctors found`}
                 </p>
               </div>
             )}
 
             {/* Doctors Loading State */}
-            {selectedDepartment && loadingDoctors && (
+            {hasDoctorQuery && loadingDoctors && (
               <div
                 role="status"
                 aria-label="Loading doctors"
@@ -456,7 +546,7 @@ export default function PatientHomePage() {
             )}
 
             {/* Doctors Error State */}
-            {selectedDepartment && !loadingDoctors && doctorsError && (
+            {hasDoctorQuery && !loadingDoctors && doctorsError && (
               <div
                 role="alert"
                 className="rounded border border-error/30 bg-error-container p-gutter-md text-on-error-container flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
@@ -469,7 +559,7 @@ export default function PatientHomePage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => retryFetchDoctors(selectedDepartment)}
+                  onClick={() => retryFetchDoctors(selectedDepartment, debouncedSearch)}
                   className="min-h-[40px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-md hover:bg-surface-container-low transition-colors duration-state-change ease-state-change"
                 >
                   Retry
@@ -478,22 +568,26 @@ export default function PatientHomePage() {
             )}
 
             {/* Empty Doctors State (only when query returns empty list) */}
-            {selectedDepartment && !loadingDoctors && !doctorsError && doctors.length === 0 && (
+            {hasDoctorQuery && !loadingDoctors && !doctorsError && doctors.length === 0 && (
               <div className="rounded border border-outline-variant bg-surface-container-lowest p-gutter-xl text-center flex flex-col items-center gap-gutter-sm">
                 <span className="material-symbols-outlined text-3xl text-outline" aria-hidden="true">
                   medical_services
                 </span>
                 <h3 className="font-title text-title-md text-on-surface">
-                  No doctors available in this department
+                  {debouncedSearch
+                    ? `No doctors found for '${debouncedSearch}'`
+                    : 'No doctors available in this department'}
                 </h3>
                 <p className="font-body text-body-md text-on-surface-variant">
-                  Please choose another department above to check available consultations.
+                  {debouncedSearch
+                    ? 'Try another doctor name or department, or clear the search box.'
+                    : 'Please choose another department above to check available consultations.'}
                 </p>
               </div>
             )}
 
             {/* Doctor Cards Grid */}
-            {selectedDepartment && !loadingDoctors && !doctorsError && doctors.length > 0 && (
+            {hasDoctorQuery && !loadingDoctors && !doctorsError && doctors.length > 0 && (
               <div
                 id="doctor-grid"
                 className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg items-stretch"
@@ -701,11 +795,11 @@ export default function PatientHomePage() {
           <div className="bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-gutter-md">
             <div className="flex flex-col gap-gutter-xs flex-1">
               <span className="font-label text-label-md text-on-surface-variant">
-                {selectedDepartment && selectedDoctor && selectedDate
+                {effectiveDepartment && selectedDoctor && selectedDate
                   ? 'Booking Confirmation Summary'
                   : 'Selected Consultation'}
               </span>
-              {selectedDepartment && selectedDoctor && selectedDate ? (
+              {effectiveDepartment && selectedDoctor && selectedDate ? (
                 <div
                   id="booking-summary"
                   className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-sm pt-gutter-xs"
@@ -723,7 +817,7 @@ export default function PatientHomePage() {
                       Department
                     </span>
                     <span className="font-title text-title-md text-on-surface">
-                      {selectedDepartment}
+                      {effectiveDepartment}
                     </span>
                   </div>
                   <div>
@@ -745,11 +839,11 @@ export default function PatientHomePage() {
                 </div>
               ) : (
                 <p id="selected-doctor-label" className="font-title text-title-md text-on-surface">
-                  {!selectedDepartment
-                    ? 'Select a department, doctor, and date above to continue'
+                  {!effectiveDepartment && !selectedDoctor
+                    ? 'Select a department, search, doctor, and date above to continue'
                     : !selectedDoctor
-                      ? `Department: ${selectedDepartment} — select a doctor above`
-                      : `${selectedDoctor.name} • ${selectedDepartment} — pick an appointment date above`}
+                      ? `Department: ${effectiveDepartment} — select a doctor above`
+                      : `${selectedDoctor.name} • ${effectiveDepartment} — pick an appointment date above`}
                 </p>
               )}
             </div>

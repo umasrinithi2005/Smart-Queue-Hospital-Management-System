@@ -43,6 +43,8 @@ export default function DoctorPrescribePage() {
   const [submitting, setSubmitting] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [savedReport, setSavedReport] = useState(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const doctorDisplayName = useMemo(() => {
     if (!user?.name) return 'Doctor';
@@ -131,6 +133,7 @@ export default function DoctorPrescribePage() {
     setSelectedTokenId(tokenId);
     setSaveSuccess('');
     setSaveError('');
+    setSavedReport(null);
     setFieldErrors({});
   };
 
@@ -200,7 +203,7 @@ export default function DoctorPrescribePage() {
 
     setSubmitting(true);
     try {
-      await api.post('/reports', {
+      const { data } = await api.post('/reports', {
         tokenId: selectedAppointment._id,
         notes: notes.trim(),
         medicines: medicines.map((m) => ({
@@ -211,6 +214,7 @@ export default function DoctorPrescribePage() {
         advice: advice.trim(),
       });
 
+      setSavedReport(data.report || null);
       setSaveSuccess('Saved. Patient can view it in Reports.');
     } catch (err) {
       setSaveError(
@@ -225,6 +229,22 @@ export default function DoctorPrescribePage() {
     resetFormFields();
     setSaveSuccess('');
     setSaveError('');
+    setSavedReport(null);
+  };
+
+  const handleDownloadSavedPdf = async () => {
+    if (!savedReport || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setSaveError('');
+    try {
+      const { downloadReportPdf } = await import('../utils/generateReportPdf');
+      downloadReportPdf(savedReport, savedReport.patient || selectedAppointment?.patient);
+    } catch (err) {
+      console.error('Doctor prescription PDF error:', err);
+      setSaveError(err?.message || 'Unable to generate PDF. Please try again.');
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   const getInputBorderClass = (hasError) =>
@@ -351,12 +371,27 @@ export default function DoctorPrescribePage() {
               <div
                 id="save-success-banner"
                 role="status"
-                className="p-gutter-md rounded bg-success-container text-on-success-container border border-outline-variant flex items-center gap-gutter-sm"
+                className="p-gutter-md rounded bg-success-container text-on-success-container border border-outline-variant flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
               >
-                <span className="material-symbols-outlined shrink-0" aria-hidden="true">
-                  check_circle
-                </span>
-                <p className="font-label text-label-lg">{saveSuccess}</p>
+                <div className="flex items-center gap-gutter-sm">
+                  <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+                    check_circle
+                  </span>
+                  <p className="font-label text-label-lg">{saveSuccess}</p>
+                </div>
+                {savedReport && (
+                  <button
+                    type="button"
+                    disabled={downloadingPdf}
+                    onClick={handleDownloadSavedPdf}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-md hover:bg-surface-container-low transition-colors disabled:opacity-60 shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      download
+                    </span>
+                    <span>{downloadingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
+                  </button>
+                )}
               </div>
             )}
 

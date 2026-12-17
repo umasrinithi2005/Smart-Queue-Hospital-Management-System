@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import DoctorAvailabilityToggle from '../components/DoctorAvailabilityToggle';
 import DoctorLayout from '../components/DoctorLayout';
 import TimePicker12h from '../components/TimePicker12h';
 import { DEPARTMENTS } from '../constants/departments';
@@ -320,22 +321,26 @@ export default function DoctorProfilePage() {
         {/* Single White Profile Card */}
         {!loading && !loadError && (
           <article className="w-full bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg md:p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
-            {/* Profile Photo Placeholder Header */}
-            <header className="flex flex-col sm:flex-row sm:items-center gap-gutter-md border-b border-outline-variant pb-gutter-lg">
-              <div
-                className="w-20 h-20 rounded-full bg-primary-container text-on-primary-container border border-primary/20 flex items-center justify-center font-headline text-headline-md shrink-0"
-                aria-label="Doctor initials"
-              >
-                <span>{getInitials(formData.name)}</span>
+            {/* Profile Photo Placeholder & Availability Header */}
+            <header className="flex flex-col md:flex-row md:items-center justify-between gap-gutter-md border-b border-outline-variant pb-gutter-lg">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-gutter-md">
+                <div
+                  className="w-20 h-20 rounded-full bg-primary-container text-on-primary-container border border-primary/20 flex items-center justify-center font-headline text-headline-md shrink-0"
+                  aria-label="Doctor initials"
+                >
+                  <span>{getInitials(formData.name)}</span>
+                </div>
+                <div className="flex flex-col gap-gutter-xs">
+                  <h2 className="font-headline text-headline-md text-on-surface">
+                    {doctorDisplayName}
+                  </h2>
+                  <p className="font-body text-body-md text-on-surface-variant">
+                    {formData.department || 'Department not set'} • Staff ID: SQ-MD-{staffShortId}
+                  </p>
+                </div>
               </div>
-              <div className="flex flex-col gap-gutter-xs">
-                <h2 className="font-headline text-headline-md text-on-surface">
-                  {doctorDisplayName}
-                </h2>
-                <p className="font-body text-body-md text-on-surface-variant">
-                  {formData.department || 'Department not set'} • Staff ID: SQ-MD-{staffShortId}
-                </p>
-              </div>
+
+              <DoctorAvailabilityToggle />
             </header>
 
             {/* Editable Doctor Profile Form */}

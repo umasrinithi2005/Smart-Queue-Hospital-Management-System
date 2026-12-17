@@ -32,6 +32,8 @@ export default function PatientReportsPage() {
   const [dateFilter, setDateFilter] = useState('');
 
   const [selectedReport, setSelectedReport] = useState(null);
+  const [downloadingReportId, setDownloadingReportId] = useState(null);
+  const [downloadError, setDownloadError] = useState('');
   const [actionToast, setActionToast] = useState('');
 
   const fetchReports = async () => {
@@ -101,10 +103,21 @@ export default function PatientReportsPage() {
   }, [reports, searchQuery, dateFilter]);
 
   const handleDownloadReport = async (report) => {
-    const { downloadReportPdf } = await import('../utils/generateReportPdf');
-    downloadReportPdf(report, user);
-    const dateLabel = getReportDate(report) || 'consultation';
-    setActionToast(`Downloaded report PDF for ${dateLabel}.`);
+    if (!report || downloadingReportId) return;
+    setDownloadError('');
+    setDownloadingReportId(report._id);
+    try {
+      const { downloadReportPdf } = await import('../utils/generateReportPdf');
+      downloadReportPdf(report, user);
+      const dateLabel = getReportDate(report) || 'consultation';
+      const tokenPart = report.token?.tokenNumber ? ` (Token #${report.token.tokenNumber})` : '';
+      setActionToast(`Downloaded prescription PDF${tokenPart} for ${dateLabel}.`);
+    } catch (err) {
+      console.error('Prescription PDF generation error:', err);
+      setDownloadError(err?.message || 'Failed to generate prescription PDF. Please try again.');
+    } finally {
+      setDownloadingReportId(null);
+    }
   };
 
   const handleResetFilters = () => {
@@ -167,6 +180,30 @@ export default function PatientReportsPage() {
         </section>
 
         {/* Inline Action Feedback */}
+        {downloadError && (
+          <div
+            role="alert"
+            className="p-gutter-md rounded bg-error-container text-on-error-container border border-error/30 flex items-center justify-between gap-gutter-sm"
+          >
+            <div className="flex items-center gap-gutter-sm">
+              <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+                error
+              </span>
+              <p className="font-label text-label-lg">{downloadError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDownloadError('')}
+              aria-label="Dismiss PDF error"
+              className="inline-flex items-center justify-center w-8 h-8 rounded hover:bg-error/10"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </div>
+        )}
+
         {actionToast && (
           <div
             id="action-toast"
@@ -343,13 +380,16 @@ export default function PatientReportsPage() {
 
                     <button
                       type="button"
+                      disabled={downloadingReportId === report._id}
                       onClick={() => handleDownloadReport(report)}
-                      className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-lg hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+                      className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-surface-container-lowest text-on-surface border border-outline-variant font-label text-label-lg hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <span className="material-symbols-outlined" aria-hidden="true">
                         download
                       </span>
-                      <span>Download report</span>
+                      <span>
+                        {downloadingReportId === report._id ? 'Generating PDF...' : 'Download PDF'}
+                      </span>
                     </button>
                   </footer>
                 </article>
@@ -474,13 +514,16 @@ export default function PatientReportsPage() {
               </button>
               <button
                 type="button"
+                disabled={downloadingReportId === selectedReport._id}
                 onClick={() => handleDownloadReport(selectedReport)}
-                className="inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-colors duration-state-change ease-state-change"
+                className="inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-colors duration-state-change ease-state-change disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   download
                 </span>
-                <span>Download report</span>
+                <span>
+                  {downloadingReportId === selectedReport._id ? 'Generating PDF...' : 'Download PDF'}
+                </span>
               </button>
             </footer>
           </div>

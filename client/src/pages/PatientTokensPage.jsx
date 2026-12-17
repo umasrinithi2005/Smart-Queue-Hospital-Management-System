@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
+import RescheduleTokenModal from '../components/RescheduleTokenModal';
 import api from '../services/api';
 import socket from '../services/socket';
 import { formatDisplayDate, getLocalTodayDateString } from '../utils/dateUtils';
@@ -60,6 +61,7 @@ export default function PatientTokensPage() {
   const [queueError, setQueueError] = useState('');
 
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [cancelling, setCancelling] = useState(false);
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
@@ -266,6 +268,15 @@ export default function PatientTokensPage() {
     }
   };
 
+  const handleTokenRescheduled = async (updatedToken, oldDate) => {
+    setRescheduleTarget(null);
+    setActionError('');
+    setActionSuccess(
+      `Token rescheduled from ${formatDisplayDate(oldDate)} to ${formatDisplayDate(updatedToken.date)}. Your new token number is #${updatedToken.tokenNumber}.`
+    );
+    await fetchMyTokens({ silent: true });
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
       <Navbar />
@@ -362,6 +373,46 @@ export default function PatientTokensPage() {
 
                   <StatusBadge status={activeToken.status} />
                 </header>
+
+                {/* Doctor On Leave Warning Banner */}
+                {activeToken.doctor?.isAvailable === false && (
+                  <div
+                    role="alert"
+                    className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-warning/30 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                  >
+                    <div className="flex items-start gap-gutter-sm">
+                      <span className="material-symbols-outlined shrink-0 mt-0.5" aria-hidden="true">
+                        event_busy
+                      </span>
+                      <div className="flex flex-col gap-0.5">
+                        <p className="font-label text-label-lg">Doctor is currently on leave</p>
+                        {activeToken.doctor?.leaveNote && (
+                          <p className="font-body text-label-md">
+                            {activeToken.doctor.leaveNote}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {activeToken.status === 'Waiting' && (
+                      <div className="flex flex-wrap items-center gap-gutter-xs shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setRescheduleTarget(activeToken)}
+                          className="min-h-[40px] px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-colors"
+                        >
+                          Reschedule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(activeToken)}
+                          className="min-h-[40px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest text-error border border-outline-variant font-label text-label-md hover:bg-error-container transition-colors"
+                        >
+                          Cancel token
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Doctor, Department, Date Details */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md p-gutter-md rounded bg-surface-container-low border border-outline-variant">
@@ -466,29 +517,51 @@ export default function PatientTokensPage() {
                   </div>
                 )}
 
-                {/* Cancel Token Action */}
+                {/* Reschedule & Cancel Token Actions */}
                 <footer className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-gutter-md pt-gutter-xs">
-                  <p className="font-body text-body-md text-on-surface-variant">
-                    {activeToken.doctor?.availableTimings
-                      ? `Clinic Timings: ${formatAvailableTimings12h(activeToken.doctor.availableTimings)}`
-                      : 'Clinic Timings: Not set'}
-                    {activeToken.createdAt
-                      ? ` • Booked at ${formatDateTimeTo12h(activeToken.createdAt)}`
-                      : ''}
-                  </p>
+                  <div className="flex flex-col gap-0.5">
+                    <p className="font-body text-body-md text-on-surface-variant">
+                      {activeToken.doctor?.availableTimings
+                        ? `Clinic Timings: ${formatAvailableTimings12h(activeToken.doctor.availableTimings)}`
+                        : 'Clinic Timings: Not set'}
+                      {activeToken.createdAt
+                        ? ` • Booked at ${formatDateTimeTo12h(activeToken.createdAt)}`
+                        : ''}
+                    </p>
+                    {activeToken.rescheduledFromDate && (
+                      <p className="font-label text-label-sm text-primary">
+                        Rescheduled from {formatDisplayDate(activeToken.rescheduledFromDate)} (
+                        {activeToken.rescheduleCount || 1}/2 used)
+                      </p>
+                    )}
+                  </div>
 
                   {activeToken.status === 'Waiting' && (
-                    <button
-                      id="btn-cancel-token"
-                      type="button"
-                      onClick={() => setCancelTarget(activeToken)}
-                      className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
-                    >
-                      <span className="material-symbols-outlined" aria-hidden="true">
-                        cancel
-                      </span>
-                      <span>Cancel token</span>
-                    </button>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm">
+                      <button
+                        id="btn-reschedule-token"
+                        type="button"
+                        onClick={() => setRescheduleTarget(activeToken)}
+                        className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+                      >
+                        <span className="material-symbols-outlined" aria-hidden="true">
+                          event_repeat
+                        </span>
+                        <span>Reschedule</span>
+                      </button>
+
+                      <button
+                        id="btn-cancel-token"
+                        type="button"
+                        onClick={() => setCancelTarget(activeToken)}
+                        className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
+                      >
+                        <span className="material-symbols-outlined" aria-hidden="true">
+                          cancel
+                        </span>
+                        <span>Cancel token</span>
+                      </button>
+                    </div>
                   )}
                 </footer>
               </article>
@@ -557,20 +630,83 @@ export default function PatientTokensPage() {
                         <StatusBadge status="Upcoming" />
                       </header>
 
-                      <footer className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md pt-gutter-sm border-t border-outline-variant">
-                        <p className="font-body text-body-md text-on-surface-variant">
-                          Live queue updates open on {formatDisplayDate(token.date)}.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setCancelTarget(token)}
-                          className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
+                      {token.doctor?.isAvailable === false && (
+                        <div
+                          role="alert"
+                          className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-warning/30 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
                         >
-                          <span className="material-symbols-outlined" aria-hidden="true">
-                            cancel
-                          </span>
-                          <span>Cancel token</span>
-                        </button>
+                          <div className="flex items-start gap-gutter-sm">
+                            <span
+                              className="material-symbols-outlined shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            >
+                              event_busy
+                            </span>
+                            <div className="flex flex-col gap-0.5">
+                              <p className="font-label text-label-md">
+                                Doctor is currently on leave
+                              </p>
+                              {token.doctor?.leaveNote && (
+                                <p className="font-body text-label-sm">
+                                  {token.doctor.leaveNote}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-gutter-xs shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setRescheduleTarget(token)}
+                              className="min-h-[40px] px-gutter-md py-gutter-xs rounded bg-primary text-on-primary font-label text-label-sm hover:bg-primary-hover transition-colors"
+                            >
+                              Reschedule
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCancelTarget(token)}
+                              className="min-h-[40px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest text-error border border-outline-variant font-label text-label-sm hover:bg-error-container transition-colors"
+                            >
+                              Cancel token
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <footer className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md pt-gutter-sm border-t border-outline-variant">
+                        <div className="flex flex-col gap-0.5">
+                          <p className="font-body text-body-md text-on-surface-variant">
+                            Live queue updates open on {formatDisplayDate(token.date)}.
+                          </p>
+                          {token.rescheduledFromDate && (
+                            <p className="font-label text-label-sm text-primary">
+                              Rescheduled from {formatDisplayDate(token.rescheduledFromDate)} (
+                              {token.rescheduleCount || 1}/2 used)
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm">
+                          <button
+                            type="button"
+                            onClick={() => setRescheduleTarget(token)}
+                            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+                          >
+                            <span className="material-symbols-outlined" aria-hidden="true">
+                              event_repeat
+                            </span>
+                            <span>Reschedule</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setCancelTarget(token)}
+                            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-surface-container-lowest text-error border border-outline-variant hover:bg-error-container hover:text-on-error-container font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error transition-colors duration-state-change ease-state-change"
+                          >
+                            <span className="material-symbols-outlined" aria-hidden="true">
+                              cancel
+                            </span>
+                            <span>Cancel token</span>
+                          </button>
+                        </div>
                       </footer>
                     </article>
                   ))}
@@ -680,6 +816,15 @@ export default function PatientTokensPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Reschedule Token Modal */}
+      {rescheduleTarget && (
+        <RescheduleTokenModal
+          token={rescheduleTarget}
+          onClose={() => setRescheduleTarget(null)}
+          onRescheduled={handleTokenRescheduled}
+        />
       )}
 
       {/* Footer */}

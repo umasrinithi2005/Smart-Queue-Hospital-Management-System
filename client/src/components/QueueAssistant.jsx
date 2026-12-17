@@ -338,7 +338,7 @@ export default function QueueAssistant({ onQueueChanged }) {
         role: 'assistant',
         content: res.reply || 'Done.',
         uiCards: returnedUiCards,
-        bookedToken: res.bookedToken || null,
+        bookedToken: res.bookedToken || res.rescheduledToken || null,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
@@ -364,7 +364,7 @@ export default function QueueAssistant({ onQueueChanged }) {
         });
       }
 
-      if (res.bookedToken || res.cancelledTokenId) {
+      if (res.bookedToken || res.rescheduledToken || res.cancelledTokenId) {
         setPendingConfirmation(null);
         setSelectionContext(null);
         if (typeof onQueueChanged === 'function') {
@@ -472,9 +472,13 @@ export default function QueueAssistant({ onQueueChanged }) {
 
   const handleConfirmPending = () => {
     if (!pendingConfirmation || sending) return;
-    const isCancel = pendingConfirmation.action === 'cancel_token';
+    const labelMap = {
+      cancel_token: 'Confirmed cancellation',
+      reschedule_token: 'Confirmed reschedule',
+      book_token: 'Confirmed booking',
+    };
     submitConversation({
-      userText: isCancel ? 'Confirmed cancellation' : 'Confirmed booking',
+      userText: labelMap[pendingConfirmation.action] || 'Confirmed action',
       confirmed: true,
       pendingAction: pendingConfirmation,
     });
@@ -858,16 +862,25 @@ export default function QueueAssistant({ onQueueChanged }) {
                   <span className="font-label text-label-sm text-primary uppercase tracking-wider">
                     {pendingConfirmation.action === 'cancel_token'
                       ? 'Confirm Cancellation'
-                      : 'Confirm Token Booking'}
+                      : pendingConfirmation.action === 'reschedule_token'
+                        ? 'Confirm Token Reschedule'
+                        : 'Confirm Token Booking'}
                   </span>
                   <p className="font-title text-label-lg text-on-surface break-words">
                     {pendingConfirmation.summary?.doctorName} •{' '}
                     {pendingConfirmation.summary?.department}
                   </p>
                   <p className="font-body text-label-md text-on-surface-variant tabular-nums break-words">
-                    Date:{' '}
-                    {pendingConfirmation.summary?.displayDate ||
-                      formatDisplayDate(pendingConfirmation.summary?.date)}
+                    {pendingConfirmation.action === 'reschedule_token' &&
+                    pendingConfirmation.summary?.oldDisplayDate
+                      ? `${pendingConfirmation.summary.oldDisplayDate} → ${
+                          pendingConfirmation.summary?.displayDate ||
+                          formatDisplayDate(pendingConfirmation.summary?.date)
+                        }`
+                      : `Date: ${
+                          pendingConfirmation.summary?.displayDate ||
+                          formatDisplayDate(pendingConfirmation.summary?.date)
+                        }`}
                     {pendingConfirmation.summary?.tokenNumber
                       ? ` • Token #${pendingConfirmation.summary.tokenNumber}`
                       : ''}

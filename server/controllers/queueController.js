@@ -9,22 +9,53 @@ const {
   emitQueueUpdate,
 } = require('../utils/queueHelper');
 
+const escapeIlikePattern = (value) =>
+  String(value || '')
+    .trim()
+    .replace(/[\\%_]/g, (ch) => `\\${ch}`);
+
 /**
- * @desc    List doctors, optionally filtered by department
- * @route   GET /api/doctors?department=
+ * Helper to add days to a YYYY-MM-DD string in UTC calendar space.
+ */
+const addDaysToDateStr = (ymd, offset) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offset));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+};
+
+/**
+ * @desc    List doctors, optionally filtered by department and search term
+ * @route   GET /api/doctors?department=&search=&includeUnavailable=
  * @access  Public
  */
 const getDoctors = async (req, res, next) => {
   try {
     const supabase = getSupabase();
+    const includeUnavailable = req.query.includeUnavailable === 'true';
+
     let query = supabase
       .from('users')
-      .select('id, role, name, department, qualification, available_timings, created_at, updated_at')
+      .select(
+        'id, role, name, department, qualification, available_timings, is_available, leave_note, created_at, updated_at'
+      )
       .eq('role', 'doctor')
       .order('name', { ascending: true });
 
+    if (!includeUnavailable) {
+      query = query.eq('is_available', true);
+    }
+
     if (req.query.department && req.query.department.trim()) {
       query = query.eq('department', req.query.department.trim());
+    }
+
+    if (req.query.search && req.query.search.trim()) {
+      const escaped = escapeIlikePattern(req.query.search);
+      const safeTerm = escaped.replace(/"/g, '\\"');
+      query = query.or(`name.ilike."%${safeTerm}%",department.ilike."%${safeTerm}%"`);
     }
 
     const { data: rows, error } = await query;
@@ -58,7 +89,9 @@ const bookToken = async (req, res, next) => {
 
     const { data: doctorRow, error: docErr } = await supabase
       .from('users')
-      .select('id, role, name, department, qualification, available_timings, phone, email')
+      .select(
+        'id, role, name, department, qualification, available_timings, is_available, phone, email'
+      )
       .eq('id', doctorId)
       .eq('role', 'doctor')
       .maybeSingle();
@@ -71,6 +104,11 @@ const bookToken = async (req, res, next) => {
     if (!doctorRow) {
       res.status(404);
       throw new Error('Doctor not found');
+    }
+
+    if (doctorRow.is_available === false) {
+      res.status(400);
+      throw new Error('This doctor is currently on leave and is not accepting new bookings');
     }
 
     const date = normalizeDateString(rawDate, effectiveToday);
@@ -158,6 +196,10 @@ const bookToken = async (req, res, next) => {
           res.status(409);
           throw new Error('You already have an active token with this doctor for this date');
         }
+        if (/on leave|not available/i.test(rpcErr.message || '')) {
+          res.status(400);
+          throw new Error(rpcErr.message);
+        }
         throw toHttpError(rpcErr, 'Failed to book token');
       }
 
@@ -226,9 +268,11 @@ const getMyTokens = async (req, res, next) => {
     const supabase = getSupabase();
     const { data: rows, error } = await supabase
       .from('tokens')
-      .select('*, doctor:doctor_id(id, name, department, qualification, available_timings, phone)')
+      .select(
+        '*, doctor:doctor_id(id, name, department, qualification, available_timings, is_available, leave_note, phone)'
+      )
       .eq('patient_id', req.user._id)
-      .order('date', { ascending: false })
+      .order('appointment_date', { ascending: false })
       .order('token_number', { ascending: false });
 
     if (error) {
@@ -303,6 +347,123 @@ const cancelToken = async (req, res, next) => {
 };
 
 /**
+ * @desc    Reschedule a Waiting/Upcoming token atomically via reschedule_token RPC (max 2 reschedules)
+ * @route   PATCH /api/tokens/:id/reschedule
+ * @access  Private (Patient only)
+ */
+const rescheduleToken = async (req, res, next) => {
+  try {
+    const supabase = getSupabase();
+    const { id } = req.params;
+    const rawNewDate = req.body?.newDate || req.body?.date || req.body?.appointmentDate;
+    const effectiveToday = resolveClientToday(req.body?.today || req.query?.today);
+
+    if (!isValidUuid(id)) {
+      res.status(400);
+      throw new Error('Invalid token ID');
+    }
+
+    const newDate = normalizeDateString(rawNewDate, null);
+    if (!newDate) {
+      res.status(400);
+      throw new Error('Invalid appointment date format. Use YYYY-MM-DD');
+    }
+
+    const maxDate = addDaysToDateStr(effectiveToday, 7);
+    if (newDate < effectiveToday) {
+      res.status(400);
+      throw new Error('Cannot reschedule a token to a past date');
+    }
+    if (newDate > maxDate) {
+      res.status(400);
+      throw new Error(`Rescheduling is allowed only from ${effectiveToday} to ${maxDate}`);
+    }
+
+    const { data: existingRow, error: fetchErr } = await supabase
+      .from('tokens')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      throw toHttpError(fetchErr, 'Failed to find token');
+    }
+    if (!existingRow) {
+      res.status(404);
+      throw new Error('Token not found');
+    }
+    if (String(existingRow.patient_id) !== String(req.user._id)) {
+      res.status(403);
+      throw new Error('You can only reschedule your own tokens');
+    }
+    if (existingRow.status !== 'Waiting') {
+      res.status(400);
+      throw new Error(
+        `Only Waiting or Upcoming tokens can be rescheduled (current status: "${existingRow.status}")`
+      );
+    }
+
+    const oldDate = existingRow.appointment_date || existingRow.date;
+    if (newDate === oldDate) {
+      res.status(400);
+      throw new Error('Please choose a different date from the current appointment date');
+    }
+
+    if (Number(existingRow.reschedule_count || 0) >= 2) {
+      res.status(400);
+      throw new Error('Reschedule limit reached: each token can only be rescheduled up to 2 times');
+    }
+
+    const { data: rpcRow, error: rpcErr } = await supabase.rpc('reschedule_token', {
+      p_token_id: id,
+      p_new_date: newDate,
+      p_client_today: effectiveToday,
+    });
+
+    if (rpcErr) {
+      if (rpcErr.code === 'PGRST202' || /Could not find the function/i.test(rpcErr.message || '')) {
+        res.status(503);
+        throw new Error(
+          'Database RPC reschedule_token is missing. Run server/supabase/migration_four_features.sql in Supabase SQL Editor.'
+        );
+      }
+      if (rpcErr.code === '23505' || /already have an active token/i.test(rpcErr.message || '')) {
+        res.status(409);
+        throw new Error('You already have an active token with this doctor on the selected date');
+      }
+      if (rpcErr.code === 'P0001' || rpcErr.code === 'P0002' || rpcErr.code === '42501') {
+        res.status(rpcErr.code === 'P0002' ? 404 : rpcErr.code === '42501' ? 403 : 400);
+        throw new Error(rpcErr.message);
+      }
+      throw toHttpError(rpcErr, 'Failed to reschedule token');
+    }
+
+    const updatedId = rpcRow?.id || id;
+    const { data: joinedRow, error: joinErr } = await supabase
+      .from('tokens')
+      .select(
+        '*, doctor:doctor_id(id, name, department, qualification, available_timings, is_available, leave_note, phone)'
+      )
+      .eq('id', updatedId)
+      .single();
+
+    if (joinErr) {
+      throw toHttpError(joinErr, 'Failed to load rescheduled token details');
+    }
+
+    // Emit live queue updates for both the old date's room and the new date's room
+    await Promise.all([
+      emitQueueUpdate(req.app, existingRow.doctor_id, oldDate, effectiveToday),
+      emitQueueUpdate(req.app, existingRow.doctor_id, newDate, effectiveToday),
+    ]);
+
+    res.status(200).json({ token: mapToken(joinedRow) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * @desc    Get live queue summary (now serving + waiting count) for a doctor
  * @route   GET /api/queue/:doctorId
  * @access  Public
@@ -319,7 +480,7 @@ const getDoctorQueue = async (req, res, next) => {
 
     const { data: doctorRow, error: docErr } = await supabase
       .from('users')
-      .select('id, role, name, department, qualification, available_timings')
+      .select('id, role, name, department, qualification, available_timings, is_available, leave_note')
       .eq('id', doctorId)
       .eq('role', 'doctor')
       .maybeSingle();
@@ -527,13 +688,105 @@ const completeToken = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Get logged-in doctor's availability status and future Waiting appointment count
+ * @route   GET /api/doctor/availability
+ * @access  Private (Doctor only)
+ */
+const getDoctorAvailability = async (req, res, next) => {
+  try {
+    const supabase = getSupabase();
+    const effectiveToday = resolveClientToday(req.query?.today);
+
+    const { count, error } = await supabase
+      .from('tokens')
+      .select('id', { count: 'exact', head: true })
+      .eq('doctor_id', req.user._id)
+      .eq('status', 'Waiting')
+      .gt('appointment_date', effectiveToday);
+
+    if (error) {
+      throw toHttpError(error, 'Failed to check upcoming appointments');
+    }
+
+    res.status(200).json({
+      isAvailable: req.user.isAvailable !== false,
+      leaveNote: req.user.leaveNote || '',
+      upcomingCount: count || 0,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Update logged-in doctor's availability (Available / On leave)
+ * @route   PATCH /api/doctor/availability
+ * @access  Private (Doctor only)
+ */
+const updateDoctorAvailability = async (req, res, next) => {
+  try {
+    const supabase = getSupabase();
+    const { isAvailable, leaveNote } = req.body;
+    const effectiveToday = resolveClientToday(req.body?.today || req.query?.today);
+
+    if (typeof isAvailable !== 'boolean') {
+      res.status(400);
+      throw new Error('isAvailable boolean is required');
+    }
+
+    const updates = {
+      is_available: isAvailable,
+      updated_at: new Date().toISOString(),
+    };
+    if (leaveNote !== undefined) {
+      updates.leave_note = String(leaveNote || '').trim();
+    } else if (isAvailable) {
+      updates.leave_note = '';
+    }
+
+    const { data: updatedRow, error: updateErr } = await supabase
+      .from('users')
+      .update(updates)
+      .eq('id', req.user._id)
+      .eq('role', 'doctor')
+      .select('*')
+      .single();
+
+    if (updateErr) {
+      throw toHttpError(updateErr, 'Failed to update doctor availability');
+    }
+
+    const { count, error: countErr } = await supabase
+      .from('tokens')
+      .select('id', { count: 'exact', head: true })
+      .eq('doctor_id', req.user._id)
+      .eq('status', 'Waiting')
+      .gt('appointment_date', effectiveToday);
+
+    if (countErr) {
+      console.warn('Upcoming count check warning:', countErr.message);
+    }
+
+    res.status(200).json({
+      user: mapUser(updatedRow),
+      upcomingCount: count || 0,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getDoctors,
   bookToken,
   getMyTokens,
   cancelToken,
+  rescheduleToken,
   getDoctorQueue,
   getDoctorAppointments,
   callNextToken,
   completeToken,
+  getDoctorAvailability,
+  updateDoctorAvailability,
 };
