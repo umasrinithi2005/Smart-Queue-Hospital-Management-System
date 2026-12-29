@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import HospitalFooter from '../components/HospitalFooter';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -416,16 +417,7 @@ export default function PatientProfilePage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-outline-variant bg-surface-container-lowest mt-gutter-xl">
-        <div className="max-w-7xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md">
-          <p className="font-body text-body-md text-on-surface-variant">
-            Need assistance? Visit the Main Reception Desk.
-          </p>
-          <span className="font-label text-label-md text-on-surface-variant">
-            SmartQueue Hospital System
-          </span>
-        </div>
-      </footer>
+      <HospitalFooter />
     </div>
   );
 }

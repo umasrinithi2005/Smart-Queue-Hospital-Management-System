@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import api from '../services/api';
 import socket from '../services/socket';
 import { clearSupabaseSession, syncSupabaseSession } from '../services/supabaseClient';
@@ -25,6 +25,28 @@ export function AuthProvider({ children }) {
   const [supabaseConfig, setSupabaseConfig] = useState(null);
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('token')));
 
+  const syncAuthPayload = useCallback(async (data, jwtToken) => {
+    setUser(data.user);
+    setToken(jwtToken);
+    if (data.supabaseConfig?.url) {
+      setSupabaseConfig(data.supabaseConfig);
+    }
+    if (data.supabaseSession?.access_token) {
+      localStorage.setItem('supabaseSession', JSON.stringify(data.supabaseSession));
+      setSupabaseSession(data.supabaseSession);
+      await syncSupabaseSession(data.supabaseSession, data.supabaseConfig);
+    }
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    const storedToken = localStorage.getItem('token');
+    if (!storedToken) return null;
+
+    const { data } = await api.get('/auth/me');
+    await syncAuthPayload(data, storedToken);
+    return data.user;
+  }, [syncAuthPayload]);
+
   // Verify stored JWT on initial load by fetching /api/auth/me
   useEffect(() => {
     const verifySession = async () => {
@@ -35,17 +57,7 @@ export function AuthProvider({ children }) {
       }
 
       try {
-        const { data } = await api.get('/auth/me');
-        setUser(data.user);
-        setToken(storedToken);
-        if (data.supabaseConfig?.url) {
-          setSupabaseConfig(data.supabaseConfig);
-        }
-        if (data.supabaseSession?.access_token) {
-          localStorage.setItem('supabaseSession', JSON.stringify(data.supabaseSession));
-          setSupabaseSession(data.supabaseSession);
-          await syncSupabaseSession(data.supabaseSession, data.supabaseConfig);
-        }
+        await refreshUser();
       } catch {
         localStorage.removeItem('token');
         localStorage.removeItem('supabaseSession');
@@ -58,7 +70,7 @@ export function AuthProvider({ children }) {
     };
 
     verifySession();
-  }, []);
+  }, [refreshUser]);
 
   /**
    * Sign in an existing user via POST /api/auth/login.
@@ -69,31 +81,27 @@ export function AuthProvider({ children }) {
 
     if (expectedRole && data.user?.role !== expectedRole) {
       localStorage.removeItem('token');
+      localStorage.removeItem('supabaseSession');
       setToken(null);
+      setSupabaseSession(null);
       setUser(null);
+      clearSupabaseSession();
       if (socket.connected) {
         socket.disconnect();
       }
       const message =
-        expectedRole === 'doctor'
-          ? 'This account is not a doctor account'
-          : 'This portal is for patients. Please use the doctor login link below.';
+        expectedRole === 'admin'
+          ? 'This account is not an admin account'
+          : expectedRole === 'doctor'
+            ? 'This account is not a doctor account'
+            : 'This portal is for patients. Please use the doctor login link below.';
       const roleError = new Error(message);
       roleError.response = { data: { message } };
       throw roleError;
     }
 
     localStorage.setItem('token', data.token);
-    if (data.supabaseConfig?.url) {
-      setSupabaseConfig(data.supabaseConfig);
-    }
-    if (data.supabaseSession?.access_token) {
-      localStorage.setItem('supabaseSession', JSON.stringify(data.supabaseSession));
-      setSupabaseSession(data.supabaseSession);
-      await syncSupabaseSession(data.supabaseSession, data.supabaseConfig);
-    }
-    setToken(data.token);
-    setUser(data.user);
+    await syncAuthPayload(data, data.token);
     return data.user;
   };
 
@@ -103,16 +111,7 @@ export function AuthProvider({ children }) {
   const register = async (payload) => {
     const { data } = await api.post('/auth/register', payload);
     localStorage.setItem('token', data.token);
-    if (data.supabaseConfig?.url) {
-      setSupabaseConfig(data.supabaseConfig);
-    }
-    if (data.supabaseSession?.access_token) {
-      localStorage.setItem('supabaseSession', JSON.stringify(data.supabaseSession));
-      setSupabaseSession(data.supabaseSession);
-      await syncSupabaseSession(data.supabaseSession, data.supabaseConfig);
-    }
-    setToken(data.token);
-    setUser(data.user);
+    await syncAuthPayload(data, data.token);
     return data.user;
   };
 
@@ -139,6 +138,7 @@ export function AuthProvider({ children }) {
     loading,
     isAuthenticated: Boolean(user && token),
     setUser,
+    refreshUser,
     login,
     register,
     logout,

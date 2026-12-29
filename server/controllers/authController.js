@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { getSupabase, createAnonClient } = require('../config/supabase');
+const { isValidDepartment } = require('../constants/departments');
 const { mapUser, toHttpError } = require('../utils/mappers');
 
 /**
@@ -95,8 +96,20 @@ const register = async (req, res, next) => {
     }
 
     if (!['patient', 'doctor'].includes(role)) {
-      res.status(400);
-      throw new Error('Role must be either patient or doctor');
+      res.status(role === 'admin' ? 403 : 400);
+      throw new Error(
+        role === 'admin'
+          ? 'Admin accounts cannot be created through registration'
+          : 'Role must be either patient or doctor'
+      );
+    }
+
+    if (role === 'doctor') {
+      const cleanedDept = String(department || '').trim();
+      if (!isValidDepartment(cleanedDept)) {
+        res.status(400);
+        throw new Error('Please select a valid department from the list');
+      }
     }
 
     const strongPasswordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
@@ -146,6 +159,10 @@ const register = async (req, res, next) => {
       department: role === 'doctor' ? String(department || '').trim() : '',
       qualification: role === 'doctor' ? String(qualification || '').trim() : '',
       available_timings: role === 'doctor' ? String(availableTimings || '').trim() : '',
+      approval_status: role === 'doctor' ? 'pending' : 'approved',
+      reviewed_by: null,
+      reviewed_at: null,
+      rejection_reason: null,
     };
 
     const { data: createdRow, error: insertErr } = await supabase

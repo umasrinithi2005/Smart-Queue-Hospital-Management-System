@@ -1,4 +1,5 @@
 const { getSupabase } = require('../config/supabase');
+const { isValidDepartment } = require('../constants/departments');
 const { mapUser, toHttpError } = require('../utils/mappers');
 
 /**
@@ -18,6 +19,22 @@ const getProfile = async (req, res) => {
 const updateProfile = async (req, res, next) => {
   try {
     const supabase = getSupabase();
+    const forbiddenFields = [
+      'role',
+      'approvalStatus',
+      'approval_status',
+      'reviewedBy',
+      'reviewed_by',
+      'reviewedAt',
+      'reviewed_at',
+      'rejectionReason',
+      'rejection_reason',
+    ];
+    if (forbiddenFields.some((key) => req.body[key] !== undefined)) {
+      res.status(403);
+      throw new Error('Only administrators can modify role or approval status');
+    }
+
     const {
       name,
       phone,
@@ -61,7 +78,14 @@ const updateProfile = async (req, res, next) => {
     }
 
     if (req.user.role === 'doctor') {
-      if (department !== undefined) updates.department = String(department).trim();
+      if (department !== undefined) {
+        const cleanedDept = String(department).trim();
+        if (!isValidDepartment(cleanedDept)) {
+          res.status(400);
+          throw new Error('Please select a valid department from the list');
+        }
+        updates.department = cleanedDept;
+      }
       if (qualification !== undefined) updates.qualification = String(qualification).trim();
       if (availableTimings !== undefined) {
         updates.available_timings = String(availableTimings).trim();

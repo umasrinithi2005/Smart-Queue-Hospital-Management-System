@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import HOSPITAL, { getEmergencyNoticeText } from '../config/hospital';
 import { useAuth } from '../context/AuthContext';
 import { sendQueueAgentMessage } from '../services/queueAgent';
 import { formatDisplayDate } from '../utils/dateUtils';
@@ -13,8 +14,7 @@ const QUICK_CHIPS = [
 const INITIAL_ASSISTANT_MESSAGE = {
   id: 'welcome',
   role: 'assistant',
-  content:
-    'Vanakkam! I am your SmartQueue AI Booking Assistant. Ask me in English or Tanglish to check departments, doctors, available dates, queue status, or book a token.',
+  content: `Vanakkam! Welcome to ${HOSPITAL.name}. I can help you book a token, check doctors and dates, or see your queue status.`,
 };
 
 const INLINE_MARKDOWN_REGEX =
@@ -502,7 +502,7 @@ export default function QueueAssistant({ onQueueChanged }) {
       {/* Chat Panel */}
       {isOpen && (
         <section
-          aria-label="AI Booking Assistant"
+          aria-label={`${HOSPITAL.shortName} Assistant`}
           className="w-[calc(100vw-2rem)] sm:w-[390px] max-w-[390px] max-h-[78vh] bg-surface-container-lowest border border-outline-variant rounded-lg shadow-xl flex flex-col overflow-hidden"
         >
           {/* Teal Header */}
@@ -515,7 +515,7 @@ export default function QueueAssistant({ onQueueChanged }) {
               </span>
               <div className="flex flex-col">
                 <h2 className="font-title text-title-md leading-tight">
-                  AI Booking Assistant
+                  {HOSPITAL.shortName} Assistant
                 </h2>
                 <span className="font-body text-label-sm text-on-primary/85">
                   English &amp; Tanglish support
@@ -526,7 +526,7 @@ export default function QueueAssistant({ onQueueChanged }) {
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              aria-label="Close AI Booking Assistant"
+              aria-label={`Close ${HOSPITAL.shortName} Assistant`}
               className="inline-flex items-center justify-center w-9 h-9 rounded-full hover:bg-on-primary/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-on-primary transition-colors"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -534,6 +534,17 @@ export default function QueueAssistant({ onQueueChanged }) {
               </span>
             </button>
           </header>
+
+          {/* Hospital Emergency Notice */}
+          <div
+            role="note"
+            className="px-gutter-md py-1.5 bg-error-container/50 border-b border-error/20 text-on-error-container flex items-center gap-1.5 text-[11px] leading-snug"
+          >
+            <span className="material-symbols-outlined text-[15px] shrink-0" aria-hidden="true">
+              emergency
+            </span>
+            <span>{getEmergencyNoticeText()}</span>
+          </div>
 
           {/* Message Bubbles */}
           <div className="flex-1 overflow-y-auto p-gutter-md flex flex-col gap-gutter-sm bg-surface">
@@ -579,7 +590,26 @@ export default function QueueAssistant({ onQueueChanged }) {
                                     : 'bg-surface-container-lowest border-primary/40'
                                 }`}
                               >
-                                {card.isEmergency && (
+                                {card.isSelfHarm && (
+                                  <div
+                                    role="alert"
+                                    className="rounded-md bg-warning-container/80 border border-warning/40 px-2.5 py-2 flex items-start gap-2 text-on-warning-container text-label-sm"
+                                  >
+                                    <span
+                                      className="material-symbols-outlined text-[18px] shrink-0 mt-0.5"
+                                      aria-hidden="true"
+                                    >
+                                      support_agent
+                                    </span>
+                                    <span className="break-words leading-snug">
+                                      Please reach out to someone you trust and visit the Emergency
+                                      Department right away, or call the free 24x7 Tele-MANAS
+                                      helpline at 14416 (India).
+                                    </span>
+                                  </div>
+                                )}
+
+                                {card.isEmergency && !card.isSelfHarm && (
                                   <div
                                     role="alert"
                                     className="rounded-md bg-error-container/70 border border-error/30 px-2.5 py-2 flex items-start gap-2 text-on-error-container text-label-sm"
@@ -649,11 +679,11 @@ export default function QueueAssistant({ onQueueChanged }) {
                                 className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant shadow-sm overflow-hidden min-w-0"
                               >
                                 {card.department && (
-                                  <div className="px-3 py-2 bg-primary-container/25 border-b border-outline-variant flex items-center justify-between gap-2">
-                                    <span className="font-label text-label-sm text-on-primary-container font-semibold">
+                                  <div className="px-3 py-2 bg-primary-container/25 border-b border-outline-variant flex items-center justify-between gap-2 min-w-0">
+                                    <span className="font-label text-label-sm text-on-primary-container font-semibold break-words min-w-0">
                                       {card.department} Doctors
                                     </span>
-                                    <span className="font-body text-label-sm text-on-surface-variant tabular-nums">
+                                    <span className="font-body text-label-sm text-on-surface-variant tabular-nums shrink-0">
                                       {card.doctors.length} found
                                     </span>
                                   </div>
@@ -995,7 +1025,11 @@ export default function QueueAssistant({ onQueueChanged }) {
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
-        aria-label={isOpen ? 'Close AI Booking Assistant' : 'Open AI Booking Assistant'}
+        aria-label={
+          isOpen
+            ? `Close ${HOSPITAL.shortName} Assistant`
+            : `Open ${HOSPITAL.shortName} Assistant`
+        }
         className="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[56px] rounded-full bg-primary text-on-primary shadow-lg hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-all duration-state-change ease-state-change"
       >
         <span className="material-symbols-outlined" aria-hidden="true">

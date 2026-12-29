@@ -55,5 +55,38 @@ const authorize = (...roles) => (req, res, next) => {
 
 const patientOnly = authorize('patient');
 const doctorOnly = authorize('doctor');
+const adminOnly = (req, res, next) => {
+  if (!req.user || req.user.role !== 'admin' || req.user.approvalStatus !== 'approved') {
+    return res.status(403).json({
+      message: 'Access denied. Admin privileges required.',
+    });
+  }
+  return next();
+};
 
-module.exports = { protect, authorize, patientOnly, doctorOnly };
+const approvedDoctorOnly = (req, res, next) => {
+  if (!req.user || req.user.role !== 'doctor') {
+    return res.status(403).json({
+      message: 'Access denied. Required role: doctor',
+    });
+  }
+  if (req.user.approvalStatus !== 'approved') {
+    return res.status(403).json({
+      message:
+        req.user.approvalStatus === 'rejected'
+          ? 'Your doctor registration was not approved.'
+          : 'Waiting for admin approval before accessing doctor tools.',
+      approvalStatus: req.user.approvalStatus,
+    });
+  }
+  return next();
+};
+
+module.exports = {
+  protect,
+  authorize,
+  patientOnly,
+  doctorOnly,
+  adminOnly,
+  approvedDoctorOnly,
+};

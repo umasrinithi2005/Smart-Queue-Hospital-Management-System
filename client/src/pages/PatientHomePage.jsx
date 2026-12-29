@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import HospitalFooter from '../components/HospitalFooter';
 import Navbar from '../components/Navbar';
 import QueueAssistant from '../components/QueueAssistant';
-import { DEPARTMENTS } from '../constants/departments';
+import SearchableDepartmentSelect from '../components/SearchableDepartmentSelect';
+import HOSPITAL, { getEmergencyNoticeText } from '../config/hospital';
+import { isValidDepartment } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import {
@@ -209,7 +212,7 @@ export default function PatientHomePage() {
         });
         if (!active) return;
 
-        setDoctors(data.doctors || []);
+        setDoctors((data.doctors || []).filter((doc) => isValidDepartment(doc.department)));
         setDoctorsError('');
       } catch (error) {
         if (!active) return;
@@ -231,9 +234,8 @@ export default function PatientHomePage() {
     };
   }, [selectedDepartment, debouncedSearch]);
 
-  const handleDepartmentChange = (e) => {
-    const nextDepartment = e.target.value;
-    setSelectedDepartment(nextDepartment);
+  const handleDepartmentChange = (nextDepartment) => {
+    setSelectedDepartment(nextDepartment || '');
     setSelectedDoctor(null);
     setSelectedDate('');
     setDateBookedCount(null);
@@ -356,13 +358,25 @@ export default function PatientHomePage() {
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg md:py-gutter-xl flex flex-col gap-gutter-xl">
         {/* Welcome Header */}
-        <section className="flex flex-col gap-gutter-xs">
-          <h1 className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance">
-            Hello, {user?.name || 'Patient'}
-          </h1>
-          <p className="font-body text-body-lg text-on-surface-variant text-pretty">
-            Manage your active hospital token or book a new consultation for {todayLabel}.
-          </p>
+        <section className="flex flex-col gap-gutter-sm">
+          <div className="flex flex-col gap-gutter-xs">
+            <h1 className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance">
+              Book your appointment at {HOSPITAL.name}
+            </h1>
+            <p className="font-body text-body-lg text-on-surface-variant text-pretty">
+              Hello, {user?.name || 'Patient'} • Online Token Booking for {todayLabel}
+            </p>
+          </div>
+
+          <div
+            role="note"
+            className="rounded border border-error/30 bg-error-container/60 text-on-error-container px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-label-md"
+          >
+            <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
+              emergency
+            </span>
+            <span>{getEmergencyNoticeText()}</span>
+          </div>
         </section>
 
         {/* Quick-Link Cards: My Current Token & View Live Queue */}
@@ -470,22 +484,17 @@ export default function PatientHomePage() {
                 </div>
               </label>
 
-              <label className="flex flex-col gap-gutter-xs w-full">
-                <span className="font-label text-label-md text-on-surface">Department</span>
-                <select
+              <div className="flex flex-col gap-gutter-xs w-full">
+                <label htmlFor="department-filter" className="font-label text-label-md text-on-surface">
+                  Department
+                </label>
+                <SearchableDepartmentSelect
                   id="department-filter"
                   value={selectedDepartment}
                   onChange={handleDepartmentChange}
-                  className="w-full min-h-[52px] px-gutter-md py-gutter-sm rounded bg-surface-container-lowest border border-outline-variant text-body-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change ease-state-change"
-                >
-                  <option value="">All / Select a department</option>
-                  {DEPARTMENTS.map((dept) => (
-                    <option key={dept} value={dept}>
-                      {dept}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  placeholder="All / Select a department"
+                />
+              </div>
             </div>
           </div>
 
@@ -611,11 +620,11 @@ export default function PatientHomePage() {
                           >
                             <span>{getInitials(doctor.name)}</span>
                           </div>
-                          <div className="flex flex-col gap-gutter-xs">
-                            <h3 className="font-title text-title-lg text-on-surface">
+                          <div className="flex flex-col gap-gutter-xs min-w-0">
+                            <h3 className="font-title text-title-lg text-on-surface break-words">
                               {doctor.name}
                             </h3>
-                            <p className="font-label text-label-md text-primary">
+                            <p className="font-label text-label-md text-primary break-words">
                               {doctor.department || selectedDepartment}
                             </p>
                             {doctor.qualification && (
@@ -862,16 +871,7 @@ export default function PatientHomePage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-outline-variant bg-surface-container-lowest mt-gutter-xl">
-        <div className="max-w-7xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md">
-          <p className="font-body text-body-md text-on-surface-variant">
-            Need assistance? Visit the Main Reception Desk.
-          </p>
-          <span className="font-label text-label-md text-on-surface-variant">
-            SmartQueue Hospital System
-          </span>
-        </div>
-      </footer>
+      <HospitalFooter />
 
       {/* Floating AI Booking Assistant */}
       <QueueAssistant onQueueChanged={handleAssistantQueueChanged} />

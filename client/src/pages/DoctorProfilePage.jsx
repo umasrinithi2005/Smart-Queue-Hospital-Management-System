@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import DoctorAvailabilityToggle from '../components/DoctorAvailabilityToggle';
 import DoctorLayout from '../components/DoctorLayout';
 import TimePicker12h from '../components/TimePicker12h';
-import { DEPARTMENTS } from '../constants/departments';
+import { DEPARTMENTS, isValidDepartment } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { getInitials } from '../utils/getInitials';
@@ -35,6 +35,7 @@ export default function DoctorProfilePage() {
     scheduleRows: [EMPTY_SCHEDULE_ROW()],
   });
   const [staffShortId, setStaffShortId] = useState('000');
+  const [savedDepartmentInvalid, setSavedDepartmentInvalid] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -46,9 +47,12 @@ export default function DoctorProfilePage() {
 
   const populateForm = (userData) => {
     const parsedRows = parseScheduleRows(userData.availableTimings);
+    const loadedDept = String(userData.department || '').trim();
+    const isValidSaved = isValidDepartment(loadedDept);
+    setSavedDepartmentInvalid(Boolean(loadedDept && !isValidSaved));
     setFormData({
       name: userData.name || '',
-      department: userData.department || '',
+      department: isValidSaved ? loadedDept : '',
       qualification: userData.qualification || '',
       phone: userData.phone || '',
       email: userData.email || '',
@@ -100,12 +104,7 @@ export default function DoctorProfilePage() {
     return /^dr\.?\s/i.test(formData.name) ? formData.name : `Dr. ${formData.name}`;
   }, [formData.name]);
 
-  const departmentOptions = useMemo(() => {
-    if (formData.department && !DEPARTMENTS.includes(formData.department)) {
-      return [...DEPARTMENTS, formData.department];
-    }
-    return DEPARTMENTS;
-  }, [formData.department]);
+  const departmentOptions = DEPARTMENTS;
 
   const handleChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -178,8 +177,8 @@ export default function DoctorProfilePage() {
     if (!formData.name.trim()) {
       errors.name = 'Full name is required';
     }
-    if (!formData.department.trim()) {
-      errors.department = 'Department is required';
+    if (!formData.department.trim() || !isValidDepartment(formData.department)) {
+      errors.department = 'Please select a valid department';
     }
 
     if (formData.phone.trim()) {
@@ -334,7 +333,7 @@ export default function DoctorProfilePage() {
                   <h2 className="font-headline text-headline-md text-on-surface">
                     {doctorDisplayName}
                   </h2>
-                  <p className="font-body text-body-md text-on-surface-variant">
+                  <p className="font-body text-body-md text-on-surface-variant break-words">
                     {formData.department || 'Department not set'} • Staff ID: SQ-MD-{staffShortId}
                   </p>
                 </div>
@@ -342,6 +341,18 @@ export default function DoctorProfilePage() {
 
               <DoctorAvailabilityToggle />
             </header>
+
+            {savedDepartmentInvalid && !isValidDepartment(formData.department) && (
+              <div
+                role="alert"
+                className="rounded border border-warning/40 bg-warning-container px-gutter-md py-gutter-sm text-on-warning-container flex items-center gap-gutter-sm text-label-md"
+              >
+                <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+                  warning
+                </span>
+                <span>Please select your department again.</span>
+              </div>
+            )}
 
             {/* Editable Doctor Profile Form */}
             <form

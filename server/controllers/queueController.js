@@ -1,4 +1,5 @@
 const { getSupabase } = require('../config/supabase');
+const { DEPARTMENTS, isValidDepartment } = require('../constants/departments');
 const { isValidUuid, mapToken, mapUser, toHttpError } = require('../utils/mappers');
 const {
   getTodayDateString,
@@ -39,9 +40,11 @@ const getDoctors = async (req, res, next) => {
     let query = supabase
       .from('users')
       .select(
-        'id, role, name, department, qualification, available_timings, is_available, leave_note, created_at, updated_at'
+        'id, role, name, department, qualification, available_timings, is_available, approval_status, leave_note, created_at, updated_at'
       )
       .eq('role', 'doctor')
+      .eq('approval_status', 'approved')
+      .in('department', DEPARTMENTS)
       .order('name', { ascending: true });
 
     if (!includeUnavailable) {
@@ -49,13 +52,24 @@ const getDoctors = async (req, res, next) => {
     }
 
     if (req.query.department && req.query.department.trim()) {
-      query = query.eq('department', req.query.department.trim());
+      const exactDept = req.query.department.trim();
+      if (!isValidDepartment(exactDept)) {
+        return res.status(200).json({ doctors: [] });
+      }
+      query = query.eq('department', exactDept);
     }
 
     if (req.query.search && req.query.search.trim()) {
       const escaped = escapeIlikePattern(req.query.search);
       const safeTerm = escaped.replace(/"/g, '\\"');
-      query = query.or(`name.ilike."%${safeTerm}%",department.ilike."%${safeTerm}%"`);
+      const termLower = req.query.search.trim().toLowerCase();
+      const matchedDepts = DEPARTMENTS.filter((d) => d.toLowerCase().includes(termLower));
+      if (matchedDepts.length > 0) {
+        const quotedDepts = matchedDepts.map((d) => `"${d.replace(/"/g, '\\"')}"`).join(',');
+        query = query.or(`name.ilike."%${safeTerm}%",department.in.(${quotedDepts})`);
+      } else {
+        query = query.ilike('name', `%${escaped}%`);
+      }
     }
 
     const { data: rows, error } = await query;
@@ -90,7 +104,7 @@ const bookToken = async (req, res, next) => {
     const { data: doctorRow, error: docErr } = await supabase
       .from('users')
       .select(
-        'id, role, name, department, qualification, available_timings, is_available, phone, email'
+        'id, role, name, department, qualification, available_timings, is_available, approval_status, phone, email'
       )
       .eq('id', doctorId)
       .eq('role', 'doctor')
@@ -104,6 +118,11 @@ const bookToken = async (req, res, next) => {
     if (!doctorRow) {
       res.status(404);
       throw new Error('Doctor not found');
+    }
+
+    if (doctorRow.approval_status !== 'approved') {
+      res.status(400);
+      throw new Error('This doctor is not approved for appointments');
     }
 
     if (doctorRow.is_available === false) {
@@ -152,9 +171,9 @@ const bookToken = async (req, res, next) => {
       doctorRow.department ||
       '';
 
-    if (!department) {
+    if (!department || !isValidDepartment(department)) {
       res.status(400);
-      throw new Error('Selected doctor does not have a department assigned');
+      throw new Error('Selected doctor does not belong to an active department');
     }
 
     let createdRow = null;
@@ -196,7 +215,7 @@ const bookToken = async (req, res, next) => {
           res.status(409);
           throw new Error('You already have an active token with this doctor for this date');
         }
-        if (/on leave|not available/i.test(rpcErr.message || '')) {
+        if (/on leave|not available|not approved/i.test(rpcErr.message || '')) {
           res.status(400);
           throw new Error(rpcErr.message);
         }
@@ -269,7 +288,7 @@ const getMyTokens = async (req, res, next) => {
     const { data: rows, error } = await supabase
       .from('tokens')
       .select(
-        '*, doctor:doctor_id(id, name, department, qualification, available_timings, is_available, leave_note, phone)'
+        '*, doctor:doctor_id(id, name, department, qualification, available_timings, is_available, approval_status, leave_note, phone)'
       )
       .eq('patient_id', req.user._id)
       .order('appointment_date', { ascending: false })
@@ -442,7 +461,7 @@ const rescheduleToken = async (req, res, next) => {
     const { data: joinedRow, error: joinErr } = await supabase
       .from('tokens')
       .select(
-        '*, doctor:doctor_id(id, name, department, qualification, available_timings, is_available, leave_note, phone)'
+        '*, doctor:doctor_id(id, name, department, qualification, available_timings, is_available, approval_status, leave_note, phone)'
       )
       .eq('id', updatedId)
       .single();
@@ -480,7 +499,9 @@ const getDoctorQueue = async (req, res, next) => {
 
     const { data: doctorRow, error: docErr } = await supabase
       .from('users')
-      .select('id, role, name, department, qualification, available_timings, is_available, leave_note')
+      .select(
+        'id, role, name, department, qualification, available_timings, is_available, approval_status, leave_note'
+      )
       .eq('id', doctorId)
       .eq('role', 'doctor')
       .maybeSingle();
@@ -489,7 +510,7 @@ const getDoctorQueue = async (req, res, next) => {
       throw toHttpError(docErr, 'Failed to load doctor');
     }
 
-    if (!doctorRow) {
+    if (!doctorRow || doctorRow.approval_status !== 'approved') {
       res.status(404);
       throw new Error('Doctor not found');
     }

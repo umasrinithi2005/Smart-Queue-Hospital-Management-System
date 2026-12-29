@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import Logo from '../components/Logo';
+import HospitalFooter from '../components/HospitalFooter';
+import HospitalLogo from '../components/HospitalLogo';
 import PasswordInput from '../components/PasswordInput';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
-import { DEPARTMENTS } from '../constants/departments';
+import HOSPITAL from '../config/hospital';
+import { DEPARTMENTS, isValidDepartment } from '../constants/departments';
 import { useAuth } from '../context/AuthContext';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 
@@ -98,8 +100,8 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
       errors.name = 'Full name must be at least 2 characters';
     }
 
-    if (!department) {
-      errors.department = 'Please select a department';
+    if (!department || !isValidDepartment(department)) {
+      errors.department = 'Please select a valid department';
     }
 
     if (!qualification) {
@@ -193,7 +195,7 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
         password: registerData.password,
       });
 
-      navigate('/doctor/appointments');
+      navigate('/doctor/appointments', { state: { justRegistered: true } });
     } catch (error) {
       setApiError(
         error.response?.data?.message || 'Unable to create doctor account. Please try again.'
@@ -225,9 +227,12 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
       <main className="w-full max-w-md flex flex-col items-center gap-gutter-lg">
         {/* Brand Header & Doctor Portal Label */}
         <header className="flex flex-col items-center text-center gap-gutter-sm">
-          <Logo size="lg" showText />
+          <HospitalLogo size="lg" showText />
+          <h1 className="font-headline text-title-lg text-on-surface mt-gutter-xs">
+            Welcome to {HOSPITAL.name}
+          </h1>
           <p className="font-body text-body-md text-on-surface-variant text-pretty">
-            Book your hospital token online
+            {HOSPITAL.tagline}
           </p>
           <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-md">
             <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
@@ -530,6 +535,8 @@ export default function DoctorAuthPage({ initialTab = 'login' }) {
             </Link>
           </footer>
         </article>
+
+        <HospitalFooter compact />
       </main>
     </div>
   );

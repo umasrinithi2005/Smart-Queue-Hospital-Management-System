@@ -16,6 +16,11 @@ const mapUser = (row, { includePassword = false } = {}) => {
     availableTimings: row.available_timings || '',
     isAvailable: row.is_available !== false,
     leaveNote: row.leave_note || '',
+    approvalStatus:
+      row.approval_status || (row.role === 'doctor' ? 'pending' : 'approved'),
+    reviewedBy: row.reviewed_by || null,
+    reviewedAt: row.reviewed_at || null,
+    rejectionReason: row.rejection_reason || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

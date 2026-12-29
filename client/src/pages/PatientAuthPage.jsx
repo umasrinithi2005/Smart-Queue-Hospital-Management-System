@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import Logo from '../components/Logo';
+import HospitalFooter from '../components/HospitalFooter';
+import HospitalLogo from '../components/HospitalLogo';
 import PasswordInput from '../components/PasswordInput';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter';
+import HOSPITAL from '../config/hospital';
 import { useAuth } from '../context/AuthContext';
 import { evaluatePasswordStrength } from '../utils/passwordStrength';
 
@@ -205,9 +207,12 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
       <main className="w-full max-w-md flex flex-col items-center gap-gutter-lg">
         {/* Brand Header & Tagline */}
         <header className="flex flex-col items-center text-center gap-gutter-sm">
-          <Logo size="lg" showText />
-          <p className="font-body text-body-lg text-on-surface-variant text-pretty">
-            Book your hospital token online
+          <HospitalLogo size="lg" showText />
+          <h1 className="font-headline text-title-lg text-on-surface mt-gutter-xs">
+            Welcome to {HOSPITAL.name}
+          </h1>
+          <p className="font-body text-body-md text-on-surface-variant text-pretty">
+            {HOSPITAL.tagline}
           </p>
         </header>
 
@@ -446,6 +451,8 @@ export default function PatientAuthPage({ initialTab = 'login' }) {
             </Link>
           </footer>
         </article>
+
+        <HospitalFooter compact />
       </main>
     </div>
   );

@@ -4,10 +4,12 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: '#0F766E',
+        primary: 'rgb(var(--color-primary-rgb) / <alpha-value>)',
+        'primary-dark': 'rgb(var(--color-primary-dark-rgb) / <alpha-value>)',
+        'primary-light': 'rgb(var(--color-primary-light-rgb) / <alpha-value>)',
         'on-primary': '#FFFFFF',
-        'primary-hover': '#005C55',
-        'primary-container': '#C5E6E1',
+        'primary-hover': 'rgb(var(--color-primary-dark-rgb) / <alpha-value>)',
+        'primary-container': 'rgb(var(--color-primary-light-rgb) / <alpha-value>)',
         'on-primary-container': '#00201D',
         secondary: '#466460',
         'on-secondary': '#FFFFFF',

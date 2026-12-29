@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getInitials } from '../utils/getInitials';
-import Logo from './Logo';
+import HospitalLogo from './HospitalLogo';
 
 const NAV_ITEMS = [
   { label: 'Home', to: '/', end: true },
@@ -39,12 +39,12 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-30 bg-surface-container-lowest border-b border-outline-variant">
       <div className="max-w-7xl mx-auto px-gutter-md md:px-page-margin h-20 flex items-center justify-between gap-gutter-md">
-        {/* SmartQueue Logo */}
+        {/* Hospital Logo */}
         <Link
           to="/"
           className="inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
         >
-          <Logo size="md" showText />
+          <HospitalLogo size="md" showText />
         </Link>
 
         {/* Desktop Menu */}

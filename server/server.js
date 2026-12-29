@@ -18,6 +18,7 @@ const queueRoutes = require('./routes/queueRoutes');
 const doctorRoutes = require('./routes/doctorRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const profileRoutes = require('./routes/profileRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
 
 const app = express();
@@ -57,6 +58,7 @@ app.use('/api/queue', queueRoutes);
 app.use('/api/doctor', doctorRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/profile', profileRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Serve built React frontend in single-service production deployments (e.g. Render)
 const clientDistPath = path.resolve(__dirname, '../client/dist');

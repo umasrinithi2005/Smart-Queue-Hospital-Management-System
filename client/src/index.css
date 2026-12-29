@@ -2,6 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Primary brand palette (update hex & RGB channels here once /sugam-logo.png is placed) */
+  --color-primary: #0F766E;
+  --color-primary-dark: #005C55;
+  --color-primary-light: #C5E6E1;
+  --color-primary-rgb: 15 118 110;
+  --color-primary-dark-rgb: 0 92 85;
+  --color-primary-light-rgb: 197 230 225;
+}
+
 @layer base {
   body {
     @apply bg-surface font-body text-on-surface antialiased;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import HospitalFooter from '../components/HospitalFooter';
 import Navbar from '../components/Navbar';
 import RescheduleTokenModal from '../components/RescheduleTokenModal';
 import api from '../services/api';
@@ -132,10 +133,13 @@ export default function PatientTokensPage() {
   const activeDoctorId = activeToken?.doctor?._id || activeToken?.doctor || null;
   const activeDate = activeToken?.date || null;
   const isTodayActiveToken = Boolean(activeToken && activeDate === todayStr);
+  const isActiveDoctorUnapproved = Boolean(
+    activeToken?.doctor?.approvalStatus && activeToken.doctor.approvalStatus !== 'approved'
+  );
 
-  // Fetch initial live queue summary and subscribe to Socket.IO ONLY for today's active token
+  // Fetch initial live queue summary and subscribe to Socket.IO ONLY for today's active token when doctor is approved
   useEffect(() => {
-    if (!activeDoctorId || !isTodayActiveToken) {
+    if (!activeDoctorId || !isTodayActiveToken || isActiveDoctorUnapproved) {
       return undefined;
     }
 
@@ -193,7 +197,7 @@ export default function PatientTokensPage() {
         socket.emit('queue:leave', { doctorId: activeDoctorId, date: todayStr });
       }
     };
-  }, [activeDoctorId, isTodayActiveToken, todayStr, fetchMyTokens]);
+  }, [activeDoctorId, isTodayActiveToken, isActiveDoctorUnapproved, todayStr, fetchMyTokens]);
 
   // Calculate patients ahead of the active token
   const patientsBeforeMe = useMemo(() => {
@@ -374,8 +378,34 @@ export default function PatientTokensPage() {
                   <StatusBadge status={activeToken.status} />
                 </header>
 
+                {/* Doctor Unavailable (Not Approved) Warning Banner */}
+                {isActiveDoctorUnapproved && (
+                  <div
+                    role="alert"
+                    className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-warning/30 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                  >
+                    <div className="flex items-start gap-gutter-sm">
+                      <span className="material-symbols-outlined shrink-0 mt-0.5" aria-hidden="true">
+                        info
+                      </span>
+                      <p className="font-label text-label-md">
+                        Doctor is currently unavailable. Please contact the hospital.
+                      </p>
+                    </div>
+                    {activeToken.status === 'Waiting' && (
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget(activeToken)}
+                        className="min-h-[40px] px-gutter-md py-gutter-xs rounded bg-surface-container-lowest text-error border border-outline-variant font-label text-label-md hover:bg-error-container transition-colors shrink-0"
+                      >
+                        Cancel token
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Doctor On Leave Warning Banner */}
-                {activeToken.doctor?.isAvailable === false && (
+                {!isActiveDoctorUnapproved && activeToken.doctor?.isAvailable === false && (
                   <div
                     role="alert"
                     className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-warning/30 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
@@ -426,7 +456,7 @@ export default function PatientTokensPage() {
                     <span className="font-label text-label-md text-on-surface-variant">
                       Department
                     </span>
-                    <span className="font-title text-title-md text-on-surface">
+                    <span className="font-title text-title-md text-on-surface break-words">
                       {activeToken.department}
                     </span>
                   </div>
@@ -538,17 +568,19 @@ export default function PatientTokensPage() {
 
                   {activeToken.status === 'Waiting' && (
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm">
-                      <button
-                        id="btn-reschedule-token"
-                        type="button"
-                        onClick={() => setRescheduleTarget(activeToken)}
-                        className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
-                      >
-                        <span className="material-symbols-outlined" aria-hidden="true">
-                          event_repeat
-                        </span>
-                        <span>Reschedule</span>
-                      </button>
+                      {!isActiveDoctorUnapproved && (
+                        <button
+                          id="btn-reschedule-token"
+                          type="button"
+                          onClick={() => setRescheduleTarget(activeToken)}
+                          className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md min-h-[52px] rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+                        >
+                          <span className="material-symbols-outlined" aria-hidden="true">
+                            event_repeat
+                          </span>
+                          <span>Reschedule</span>
+                        </button>
+                      )}
 
                       <button
                         id="btn-cancel-token"
@@ -599,7 +631,11 @@ export default function PatientTokensPage() {
                   Upcoming Tokens
                 </h2>
                 <div className="flex flex-col gap-gutter-md">
-                  {upcomingTokens.map((token) => (
+                  {upcomingTokens.map((token) => {
+                    const isUpcomingDocUnapproved = Boolean(
+                      token.doctor?.approvalStatus && token.doctor.approvalStatus !== 'approved'
+                    );
+                    return (
                     <article
                       key={token._id}
                       className="w-full bg-surface-container-lowest border border-primary/50 rounded p-gutter-lg shadow-sm flex flex-col gap-gutter-md"
@@ -630,7 +666,21 @@ export default function PatientTokensPage() {
                         <StatusBadge status="Upcoming" />
                       </header>
 
-                      {token.doctor?.isAvailable === false && (
+                      {isUpcomingDocUnapproved && (
+                        <div
+                          role="alert"
+                          className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-warning/30 flex items-center gap-gutter-sm"
+                        >
+                          <span className="material-symbols-outlined shrink-0" aria-hidden="true">
+                            info
+                          </span>
+                          <p className="font-label text-label-md">
+                            Doctor is currently unavailable. Please contact the hospital.
+                          </p>
+                        </div>
+                      )}
+
+                      {!isUpcomingDocUnapproved && token.doctor?.isAvailable === false && (
                         <div
                           role="alert"
                           className="p-gutter-md rounded bg-warning-container text-on-warning-container border border-warning/30 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
@@ -685,16 +735,18 @@ export default function PatientTokensPage() {
                           )}
                         </div>
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm">
-                          <button
-                            type="button"
-                            onClick={() => setRescheduleTarget(token)}
-                            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
-                          >
-                            <span className="material-symbols-outlined" aria-hidden="true">
-                              event_repeat
-                            </span>
-                            <span>Reschedule</span>
-                          </button>
+                          {!isUpcomingDocUnapproved && (
+                            <button
+                              type="button"
+                              onClick={() => setRescheduleTarget(token)}
+                              className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary font-label text-label-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+                            >
+                              <span className="material-symbols-outlined" aria-hidden="true">
+                                event_repeat
+                              </span>
+                              <span>Reschedule</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -709,7 +761,8 @@ export default function PatientTokensPage() {
                         </div>
                       </footer>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -828,16 +881,7 @@ export default function PatientTokensPage() {
       )}
 
       {/* Footer */}
-      <footer className="border-t border-outline-variant bg-surface-container-lowest mt-gutter-xl">
-        <div className="max-w-7xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md">
-          <p className="font-body text-body-md text-on-surface-variant">
-            Need assistance? Visit the Main Reception Desk.
-          </p>
-          <span className="font-label text-label-md text-on-surface-variant">
-            SmartQueue Hospital System
-          </span>
-        </div>
-      </footer>
+      <HospitalFooter />
     </div>
   );
 }

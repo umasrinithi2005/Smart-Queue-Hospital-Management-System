@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import Logo from './Logo';
+import HospitalLogo from './HospitalLogo';
 
 const DOCTOR_NAV_ITEMS = [
   { label: 'Appointments', to: '/doctor/appointments', icon: 'event_note' },
@@ -38,7 +38,7 @@ export default function DoctorLayout({ children }) {
             to="/doctor/appointments"
             className="inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
           >
-            <Logo size="sm" showText />
+            <HospitalLogo size="sm" showText />
           </Link>
           <button
             type="button"
@@ -97,7 +97,7 @@ export default function DoctorLayout({ children }) {
             to="/doctor/appointments"
             className="inline-flex items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
           >
-            <Logo size="md" showText />
+            <HospitalLogo size="md" showText />
           </Link>
 
           <nav aria-label="Doctor navigation" className="flex flex-col gap-gutter-xs">

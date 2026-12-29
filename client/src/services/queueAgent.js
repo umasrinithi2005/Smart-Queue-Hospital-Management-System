@@ -3,6 +3,8 @@ import {
   FunctionsHttpError,
   FunctionsRelayError,
 } from '@supabase/supabase-js';
+import { getPublicHospitalInfo } from '../config/hospital';
+import { DEPARTMENTS } from '../constants/departments';
 import { getLocalTodayDateString } from '../utils/dateUtils';
 import { getSupabaseClient, syncSupabaseSession } from './supabaseClient';
 
@@ -51,6 +53,8 @@ export async function sendQueueAgentMessage({
       messages,
       clientToday: getLocalTodayDateString(),
       clientTimeZone: timeZone,
+      hospitalInfo: getPublicHospitalInfo(),
+      departments: DEPARTMENTS,
       confirmed: Boolean(confirmed),
       pendingAction: pendingAction || null,
       tappedAction: tappedAction || null,

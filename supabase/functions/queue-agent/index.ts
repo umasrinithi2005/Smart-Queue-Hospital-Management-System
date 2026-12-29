@@ -6,17 +6,25 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const DEPARTMENTS = [
-  'General Medicine',
+const DEFAULT_DEPARTMENTS = [
   'Cardiology',
-  'Orthopedics',
-  'Pediatrics',
-  'Gynecology',
-  'Dermatology',
-  'ENT',
-  'Ophthalmology',
-  'Neurology',
   'Dentistry',
+  'Dermatology',
+  'Diabetology',
+  'ENT',
+  'Family Medicine',
+  'General Medicine',
+  'Nephrology',
+  'Neuro Surgery',
+  'Neurology',
+  'Obstetrics & Gynaecology',
+  'Orthopaedics',
+  'Paediatrics',
+  'Plastic Surgery',
+  'Psychiatry',
+  'Rheumatology',
+  'Robotic Surgery',
+  'Surgical Oncology',
 ];
 
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
@@ -76,7 +84,13 @@ const EMERGENCY_PATTERN =
 const EMERGENCY_WARNING_TEXT =
   'If the pain is severe or sudden, or you have sweating or trouble breathing, go to the Emergency Department immediately or call 108.';
 
-const DISCLAIMER_TEXT = 'This is not a medical diagnosis, the doctor will examine you.';
+const SELF_HARM_PATTERN =
+  /\b(suicid(?:e|al)|kill\s+myself|end\s+my\s+life|want\s+to\s+die|wanna\s+die|don'?t\s+want\s+to\s+live|no\s+reason\s+to\s+live|self[\s-]*harm|hurt\s+myself|cutting\s+myself|saaganum|saganum|tharkolai)\b/i;
+
+const SELF_HARM_SAFETY_TEXT =
+  'I am really sorry you are feeling this way. Please contact a trusted friend or family member and visit the Emergency Department right away, or call the Tele-MANAS helpline 14416 in India. If you would like support, I can help you book Psychiatry only if you want.';
+
+const DISCLAIMER_TEXT = 'This is not a medical diagnosis.';
 
 interface SymptomMatchResult {
   department: string;
@@ -86,21 +100,24 @@ interface SymptomMatchResult {
 }
 
 const DEPARTMENT_REASONS: Record<string, string> = {
-  Cardiology: 'Heart, blood pressure, and chest pain symptoms are usually checked by a Cardiologist.',
-  'General Medicine':
-    'General symptoms like fever, stomach issues, sugar, and tiredness are first checked by a General Medicine doctor.',
-  Orthopedics:
-    'Bone, joint, knee, back, neck, and muscle pain are treated by an Orthopedics doctor.',
-  Pediatrics: 'Health issues in children and babies are cared for by a Pediatrician.',
-  Gynecology:
-    "Pregnancy, menstrual, and women's health concerns are handled by a Gynecologist.",
-  Dermatology:
-    'Skin rashes, itching, acne, allergies, and hair fall are treated by a Dermatologist.',
-  ENT: 'Ear, nose, throat, sinus, and hearing issues are treated by an ENT specialist.',
-  Ophthalmology: 'Eye pain, redness, and vision problems are checked by an Ophthalmologist.',
-  Neurology:
-    'Severe headaches, migraines, dizziness, numbness, seizures, or stroke signs are evaluated by a Neurologist.',
-  Dentistry: 'Toothache, teeth, and gum issues are treated by a Dentist.',
+  ENT: 'Ear pain, sore throat, tonsils, sinus, nose block, and hearing issues are treated by an ENT specialist.',
+  Paediatrics: 'Health concerns for a baby or child are cared for by a Paediatrician.',
+  Orthopaedics: 'Bone pain, fractures, knee, back, neck, sprains, and muscle pain are treated by an Orthopaedics doctor.',
+  Neurology: 'Migraines, severe headaches, seizures, numbness, dizziness, memory issues, and stroke follow-up are evaluated by a Neurologist.',
+  Dentistry: 'Tooth pain, gum problems, and cavities are treated by a Dentist.',
+  Nephrology: 'Kidney problems, urine issues, swelling in feet or face, kidney stones, and dialysis are managed by a Nephrologist.',
+  Rheumatology: 'Joint swelling, arthritis, morning stiffness, and autoimmune conditions like lupus are treated by a Rheumatologist.',
+  'General Medicine': 'General symptoms like fever, cold, cough, stomach pain, tiredness, acidity, and mild headaches are evaluated by General Medicine.',
+  'Robotic Surgery': 'Robotic surgery and robotic knee replacement consultations are handled by our Robotic Surgery team.',
+  Psychiatry: 'Stress, anxiety, depression, sleep problems, panic, and mood concerns are cared for by a Psychiatrist.',
+  Dermatology: 'Skin rashes, itching, acne, pimples, hair fall, and skin allergies are treated by a Dermatologist.',
+  'Plastic Surgery': 'Burn scars, reconstructive surgery, cosmetic procedures, and scar treatment are handled by Plastic Surgery.',
+  'Obstetrics & Gynaecology': "Pregnancy care, periods, PCOS/PCOD, and women's health concerns are handled by Obstetrics & Gynaecology.",
+  'Neuro Surgery': 'Brain tumour surgery, spine surgery, slipped disc surgery, and head injury follow-up are handled by Neuro Surgery.',
+  'Surgical Oncology': 'Lumps or tumours advised for surgery and cancer surgery consultations are handled by Surgical Oncology.',
+  Diabetology: 'Diabetes, high blood sugar levels, insulin care, and diabetic foot problems are managed by Diabetology.',
+  Cardiology: 'Chest pain, palpitations, heart problems, and blood pressure issues are evaluated by a Cardiologist.',
+  'Family Medicine': 'Routine health check-ups, vaccinations, and ongoing care for the whole family are handled by Family Medicine.',
 };
 
 const SYMPTOM_DEPARTMENT_RULES: Array<{
@@ -111,43 +128,118 @@ const SYMPTOM_DEPARTMENT_RULES: Array<{
   reason: string;
 }> = [
   {
+    pattern: SELF_HARM_PATTERN,
+    department: 'Psychiatry',
+    secondaryDepartment: null,
+    secondaryNote: null,
+    reason: 'Psychiatry provides professional support for severe distress, mood, and mental health concerns.',
+  },
+  {
     pattern:
-      /\b(face\s*drooping|sudden\s*weakness|slurred\s*speech|stroke|severe\s*headache|migraine|seizure|seizures|fits|numbness|dizziness|dizzy|memory\s*problem|memory\s*loss|vertigo)\b/i,
+      /\b(robotic\s+(?:surgery|knee(?:\s+replacement)?(?:\s+surgery)?|joint)|robotic\s*knee)\b/i,
+    department: 'Robotic Surgery',
+    secondaryDepartment: 'Orthopaedics',
+    secondaryNote: 'General joint pain evaluations can also start with Orthopaedics if needed.',
+    reason: DEPARTMENT_REASONS['Robotic Surgery'],
+  },
+  {
+    pattern: /\b(kuzhandhai|kulandhai|kolandhai|baby|babies|kid|kids|child|children|infant|toddler)\b/i,
+    department: 'Paediatrics',
+    secondaryDepartment: 'Family Medicine',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS.Paediatrics,
+  },
+  {
+    pattern:
+      /\b(brain\s*tumou?r\s*surgery|spine\s*surgery|slipped\s*disc\s*surgery|head\s*injury\s*follow[\s-]*up|neuro\s*surgery)\b/i,
+    department: 'Neuro Surgery',
+    secondaryDepartment: 'Neurology',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS['Neuro Surgery'],
+  },
+  {
+    pattern:
+      /\b(cancer\s*surgery|surgical\s*oncology|oncology|(?:lump|tumou?r)\b.*?\bsurgery|surgery\b.*?\b(?:lump|tumou?r)|advised\s+for\s+surgery|\btumou?r\b|\blump\b)\b/i,
+    department: 'Surgical Oncology',
+    secondaryDepartment: 'General Medicine',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS['Surgical Oncology'],
+  },
+  {
+    pattern:
+      /\b(face\s*drooping|sudden\s*weakness|slurred\s*speech|stroke(?:\s*follow[\s-]*up)?|severe\s*headache|migraine|seizure|seizures|fits|numbness|dizziness|dizzy|memory\s*problem|memory\s*loss|vertigo)\b/i,
     department: 'Neurology',
     secondaryDepartment: 'General Medicine',
     secondaryNote:
-      'For sudden stroke signs seek urgent emergency care first; a General Medicine doctor can also help with initial assessment.',
-    reason:
-      'Severe headaches, migraines, dizziness, numbness, or seizure symptoms are evaluated by a Neurologist.',
+      'For sudden stroke signs seek Emergency Department care right away.',
+    reason: DEPARTMENT_REASONS.Neurology,
   },
   {
     pattern:
-      /\b(chest\s*pain|nenju\s*vali|heart\s*attack|palpitation|palpitations|heart|high\s*bp|low\s*bp|blood\s*pressure|hypertension|bp)\b/i,
+      /\b(chest\s*pain|nenju\s*vali|heart\s*attack|palpitation|palpitations|heart\s*problem|heart|high\s*(?:or\s*low\s*)?bp|low\s*bp|blood\s*pressure|hypertension|bp)\b/i,
     department: 'Cardiology',
     secondaryDepartment: 'General Medicine',
-    secondaryNote: 'A General Medicine doctor can also advise further evaluation if needed.',
-    reason: 'Chest pain, heart symptoms, and blood pressure issues are usually checked by a Cardiologist.',
+    secondaryNote: 'General Medicine or Family Medicine is also available for routine BP checkups.',
+    reason: DEPARTMENT_REASONS.Cardiology,
   },
   {
-    pattern: /\b(kuzhandhai|kulandhai|kolandhai|baby|babies|kid|kids|child|children|infant)\b/i,
-    department: 'Pediatrics',
+    pattern: /\b(sugar\s*irukku|high\s*sugar(?:\s*level)?|diabetes|diabetic\s*foot(?:\s*problems?)?|insulin|sugar)\b/i,
+    department: 'Diabetology',
     secondaryDepartment: 'General Medicine',
     secondaryNote: null,
-    reason: 'Health concerns for children and babies are cared for by a Pediatrician.',
+    reason: DEPARTMENT_REASONS.Diabetology,
   },
   {
-    pattern: /\b(toothache|tooth|teeth|gum|gums|pallu\s*vali)\b/i,
-    department: 'Dentistry',
-    secondaryDepartment: null,
+    pattern:
+      /\b(kidney\s*stone|kidney\s*problems?|kidney|urine\s*problems?|urinary|swelling\s*in\s*(?:feet|face)|dialysis)\b/i,
+    department: 'Nephrology',
+    secondaryDepartment: 'General Medicine',
     secondaryNote: null,
-    reason: 'Toothache, teeth, and gum problems are treated by a Dentist.',
+    reason: DEPARTMENT_REASONS.Nephrology,
   },
   {
-    pattern: /\b(eye\s*pain|red\s*eye|blurry\s*vision|vision\s*problem|vision|kannu\s*vali)\b/i,
-    department: 'Ophthalmology',
-    secondaryDepartment: null,
+    pattern: /\b(joint\s*swelling|arthritis|morning\s*stiffness|autoimmune(?:\s*problems?)?|lupus)\b/i,
+    department: 'Rheumatology',
+    secondaryDepartment: 'Orthopaedics',
     secondaryNote: null,
-    reason: 'Eye pain, redness, and blurry vision are checked by an Ophthalmologist.',
+    reason: DEPARTMENT_REASONS.Rheumatology,
+  },
+  {
+    pattern:
+      /\b(bone\s*pain|bone|fracture|knee\s*pain|back\s*pain|neck\s*pain|sprain|muscle\s*pain|joint\s*pain|mutti\s*vali|mudhugu\s*vali)\b/i,
+    department: 'Orthopaedics',
+    secondaryDepartment: 'General Medicine',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS.Orthopaedics,
+  },
+  {
+    pattern: /\b(pregnancy|pregnant|periods|period\s*pain|menstrual|pcod|pcos|women'?s\s*health|gyna?ec(?:ology)?)\b/i,
+    department: 'Obstetrics & Gynaecology',
+    secondaryDepartment: 'Family Medicine',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS['Obstetrics & Gynaecology'],
+  },
+  {
+    pattern: /\b(stress|anxiety|depression|sleep\s*problems?|insomnia|panic|mood\s*problems?)\b/i,
+    department: 'Psychiatry',
+    secondaryDepartment: 'Family Medicine',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS.Psychiatry,
+  },
+  {
+    pattern: /\b(burn\s*scars?|reconstructive\s*surgery|cosmetic(?:\s*procedures?)?|scar\s*treatment)\b/i,
+    department: 'Plastic Surgery',
+    secondaryDepartment: 'Dermatology',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS['Plastic Surgery'],
+  },
+  {
+    pattern:
+      /\b(skin\s*allergy|skin\s*rash|skin|rash|itching|itch|acne|pimples|pimple|hair\s*fall|thol|arippu)\b/i,
+    department: 'Dermatology',
+    secondaryDepartment: 'General Medicine',
+    secondaryNote: null,
+    reason: DEPARTMENT_REASONS.Dermatology,
   },
   {
     pattern:
@@ -155,91 +247,88 @@ const SYMPTOM_DEPARTMENT_RULES: Array<{
     department: 'ENT',
     secondaryDepartment: 'General Medicine',
     secondaryNote: null,
-    reason: 'Ear, throat, sinus, nose, and hearing problems are treated by an ENT specialist.',
+    reason: DEPARTMENT_REASONS.ENT,
   },
   {
-    pattern: /\b(pregnancy|pregnant|periods|period\s*pain|menstrual|pcod|pcos|women'?s\s*health)\b/i,
-    department: 'Gynecology',
+    pattern: /\b(tooth\s*pain|toothache|tooth|teeth|gum\s*problems?|gums|gum|cavities|cavity|pallu\s*vali)\b/i,
+    department: 'Dentistry',
     secondaryDepartment: null,
     secondaryNote: null,
-    reason: "Pregnancy, menstrual, and women's health concerns are handled by a Gynecologist.",
+    reason: DEPARTMENT_REASONS.Dentistry,
   },
   {
     pattern:
-      /\b(allergy\s*on\s*skin|skin\s*allergy|skin\s*rash|skin|rash|itching|itch|acne|pimples|pimple|hair\s*fall|thol|arippu)\b/i,
-    department: 'Dermatology',
-    secondaryDepartment: null,
-    secondaryNote: null,
-    reason: 'Skin rashes, itching, acne, skin allergies, and hair fall are treated by a Dermatologist.',
-  },
-  {
-    pattern:
-      /\b(bone|joint\s*pain|knee\s*pain|back\s*pain|neck\s*pain|fracture|sprain|muscle\s*pain|mutti\s*vali|mudhugu\s*vali)\b/i,
-    department: 'Orthopedics',
+      /\b(routine\s*health\s*check[\s-]*up|routine\s*check[\s-]*up|health\s*check[\s-]*up|vaccination|vaccine|health\s*advice\s*for\s*(?:the\s*)?whole\s*family|whole\s*family|long[\s-]*term\s*family\s*doctor|family\s*doctor)\b/i,
+    department: 'Family Medicine',
     secondaryDepartment: 'General Medicine',
     secondaryNote: null,
-    reason: 'Bone, joint, knee, back, neck, and muscle pain are treated by an Orthopedics doctor.',
+    reason: DEPARTMENT_REASONS['Family Medicine'],
   },
   {
     pattern:
-      /\b(stomach\s*pain|vayiru\s*vali|vomiting|loose\s*motion|diarrhea|acidity|gas|constipation|jaundice)\b/i,
+      /\b(fever|kaichal|kaaychal|cold|sali|cough|irumal|body\s*pain|tiredness|weakness|stomach\s*pain|vayiru\s*vali|vomiting|loose\s*motion|diarrhea|acidity|gas|mild\s*headache|headache|thalai\s*vali)\b/i,
     department: 'General Medicine',
-    secondaryDepartment: 'General Medicine',
-    secondaryNote: 'A General Medicine doctor evaluates stomach symptoms first and can advise a specialist if needed.',
-    reason: 'Stomach pain and digestion symptoms are usually checked first by a General Medicine doctor.',
-  },
-  {
-    pattern:
-      /\b(fever|kaichal|kaaychal|cold|sali|cough|irumal|body\s*pain|tiredness|weakness|diabetes|sugar|thyroid|headache|thalai\s*vali)\b/i,
-    department: 'General Medicine',
-    secondaryDepartment: null,
+    secondaryDepartment: 'Family Medicine',
     secondaryNote: null,
-    reason:
-      'Fever, cold, cough, sugar, thyroid, tiredness, and mild headaches are evaluated by a General Medicine doctor.',
+    reason: DEPARTMENT_REASONS['General Medicine'],
   },
   {
     pattern: /\b(breathing\s*(?:trouble|difficulty|problem)|shortness\s*of\s*breath|can'?t\s*breathe|moochu)\b/i,
     department: 'General Medicine',
     secondaryDepartment: 'Cardiology',
     secondaryNote: 'Cardiology or emergency evaluation may be needed depending on severity.',
-    reason: 'Breathing symptoms need urgent medical checkup starting with General Medicine or Emergency care.',
+    reason: 'Breathing trouble requires immediate Emergency evaluation and General Medicine follow-up.',
   },
   {
     pattern: /\b(heavy\s*bleeding|severe\s*bleeding|unconscious|fainting|severe\s*injur(?:y|ies)|major\s*trauma)\b/i,
     department: 'General Medicine',
-    secondaryDepartment: 'Orthopedics',
-    secondaryNote: 'For heavy bleeding, unconsciousness, or severe injuries, go straight to Emergency care.',
-    reason: 'Severe bleeding, fainting, or serious injuries require immediate Emergency and General Medicine attention.',
+    secondaryDepartment: 'Orthopaedics',
+    secondaryNote: 'For heavy bleeding, unconsciousness, or severe injuries, visit the Emergency Department right away.',
+    reason: 'Heavy bleeding, unconsciousness, or severe injuries require immediate Emergency attention.',
   },
 ];
 
+function resolveDepartmentInList(
+  deptName: string | null | undefined,
+  allowedDepartments: string[]
+): string | null {
+  const target = String(deptName || '').trim();
+  if (!target) return null;
+  return allowedDepartments.includes(target) ? target : null;
+}
+
 function matchSymptomDepartment(
   symptomsText: string,
-  modelSuggestedDept?: string
+  modelSuggestedDept?: string,
+  allowedDepartments: string[] = DEFAULT_DEPARTMENTS
 ): SymptomMatchResult {
+  const activeList = allowedDepartments.length > 0 ? allowedDepartments : DEFAULT_DEPARTMENTS;
+  const fallbackDept = resolveDepartmentInList('General Medicine', activeList) || activeList[0];
   const normalizedText = String(symptomsText || '').trim();
 
   for (const rule of SYMPTOM_DEPARTMENT_RULES) {
     if (rule.pattern.test(normalizedText)) {
+      const matchedPrimary = resolveDepartmentInList(rule.department, activeList);
+      const matchedSecondary = resolveDepartmentInList(rule.secondaryDepartment, activeList);
       return {
-        department: rule.department,
-        secondaryDepartment: rule.secondaryDepartment,
+        department: matchedPrimary || matchedSecondary || fallbackDept,
+        secondaryDepartment: matchedSecondary,
         secondaryNote: rule.secondaryNote,
         reason: rule.reason,
       };
     }
   }
 
-  const validModelDept = DEPARTMENTS.find(
-    (d) => d.toLowerCase() === String(modelSuggestedDept || '').trim().toLowerCase()
-  );
-  const chosenDept = validModelDept || 'General Medicine';
+  const validModelDept = resolveDepartmentInList(modelSuggestedDept, activeList);
+  const chosenDept = validModelDept || fallbackDept;
 
   return {
     department: chosenDept,
-    secondaryDepartment: chosenDept === 'General Medicine' ? null : 'General Medicine',
+    secondaryDepartment: chosenDept === fallbackDept ? null : fallbackDept,
     secondaryNote: null,
-    reason: DEPARTMENT_REASONS[chosenDept] || DEPARTMENT_REASONS['General Medicine'],
+    reason:
+      DEPARTMENT_REASONS[chosenDept] ||
+      `${chosenDept} doctors can evaluate your symptoms and guide the right care.`,
   };
 }
 
@@ -443,7 +532,7 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'list_departments',
-      description: 'Return the shared list of 10 hospital departments in SmartQueue.',
+      description: 'Return the shared list of hospital departments.',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },
@@ -458,7 +547,8 @@ const TOOL_DEFINITIONS = [
         properties: {
           department: {
             type: 'string',
-            description: 'Exact department name from list_departments (e.g. Cardiology).',
+            enum: DEFAULT_DEPARTMENTS,
+            description: 'Exact department name from list_departments (e.g. Cardiology, Paediatrics, Orthopaedics, Obstetrics & Gynaecology).',
           },
         },
         required: [],
@@ -556,14 +646,15 @@ const TOOL_DEFINITIONS = [
     function: {
       name: 'suggest_department',
       description:
-        'Map patient symptoms to one of the 10 departments as a guidance suggestion only (never a medical diagnosis).',
+        'Map patient symptoms to one of the hospital departments as a guidance suggestion only (never a medical diagnosis).',
       parameters: {
         type: 'object',
         properties: {
           symptoms: { type: 'string', description: 'Summary of symptoms.' },
           suggested_department: {
             type: 'string',
-            description: 'One of the 10 shared department names. Always provide this.',
+            enum: DEFAULT_DEPARTMENTS,
+            description: 'One of the shared hospital department names. Always provide this.',
           },
           is_emergency: {
             type: 'boolean',
@@ -685,6 +776,43 @@ Deno.serve(async (req: Request) => {
         ? (payload.selectionContext as Record<string, unknown>)
         : null;
 
+    const activeDepartments: string[] =
+      Array.isArray(payload.departments) &&
+      payload.departments.some((d: unknown) => typeof d === 'string' && d.trim())
+        ? Array.from(
+            new Set(
+              payload.departments
+                .filter((d: unknown): d is string => typeof d === 'string')
+                .map((d) => d.trim())
+                .filter(Boolean)
+            )
+          )
+        : DEFAULT_DEPARTMENTS;
+
+    const rawHospitalInfo =
+      payload.hospitalInfo && typeof payload.hospitalInfo === 'object'
+        ? (payload.hospitalInfo as Record<string, unknown>)
+        : {};
+    const readHospitalField = (key: string) =>
+      typeof rawHospitalInfo[key] === 'string' ? rawHospitalInfo[key].trim() : '';
+
+    const cleanHospitalInfo = {
+      name: readHospitalField('name') || 'Sugam Hospital',
+      shortName: readHospitalField('shortName') || readHospitalField('name') || 'Sugam Hospital',
+      tagline: readHospitalField('tagline'),
+      address: readHospitalField('address'),
+      phone: readHospitalField('phone'),
+      emergencyPhone: readHospitalField('emergencyPhone'),
+      email: readHospitalField('email'),
+      opdTimings: readHospitalField('opdTimings'),
+      website: readHospitalField('website'),
+      mapsUrl: readHospitalField('mapsUrl'),
+    };
+
+    const emergencyWarningText = cleanHospitalInfo.emergencyPhone
+      ? `If the pain is severe or sudden, or you have sweating or trouble breathing, go to the Emergency Department immediately or call ${cleanHospitalInfo.emergencyPhone} / 108.`
+      : EMERGENCY_WARNING_TEXT;
+
     if (rawMessages.length === 0) {
       return jsonResponse({ error: 'Please enter a message.' }, 400);
     }
@@ -729,24 +857,32 @@ Deno.serve(async (req: Request) => {
 
       switch (name) {
         case 'list_departments': {
-          return { departments: DEPARTMENTS };
+          return { departments: activeDepartments };
         }
 
         case 'list_doctors': {
           const deptInput = String(args.department || '').trim();
-          const matchedDept = DEPARTMENTS.find(
-            (d) => d.toLowerCase() === deptInput.toLowerCase()
-          );
+          const matchedDept = resolveDepartmentInList(deptInput, activeDepartments);
 
           let query = supabase
             .from('users')
-            .select('id, name, department, qualification, available_timings, is_available')
+            .select('id, name, department, qualification, available_timings, is_available, approval_status')
             .eq('role', 'doctor')
+            .eq('approval_status', 'approved')
             .eq('is_available', true)
+            .in('department', activeDepartments)
             .order('name', { ascending: true });
 
           if (deptInput) {
-            query = query.eq('department', matchedDept || deptInput);
+            if (!matchedDept) {
+              return {
+                department: deptInput,
+                doctors: [],
+                availableDepartmentsWithDoctors: [],
+                message: `"${deptInput}" is not in the ${activeDepartments.length} active departments at ${cleanHospitalInfo.name}.`,
+              };
+            }
+            query = query.eq('department', matchedDept);
           }
 
           const { data: rows, error } = await query;
@@ -786,7 +922,9 @@ Deno.serve(async (req: Request) => {
               .from('users')
               .select('department')
               .eq('role', 'doctor')
-              .eq('is_available', true);
+              .eq('approval_status', 'approved')
+              .eq('is_available', true)
+              .in('department', activeDepartments);
             availableDepartmentsWithDoctors = Array.from(
               new Set((allDeptRows || []).map((r) => r.department).filter(Boolean))
             );
@@ -819,7 +957,7 @@ Deno.serve(async (req: Request) => {
 
           const { data: docRow, error: docErr } = await supabase
             .from('users')
-            .select('id, name, department, available_timings, is_available')
+            .select('id, name, department, available_timings, is_available, approval_status')
             .eq('id', doctorId)
             .eq('role', 'doctor')
             .maybeSingle();
@@ -829,8 +967,8 @@ Deno.serve(async (req: Request) => {
             fatalToolError = `Database error loading doctor: ${docErr.message}`;
             return { error: docErr.message };
           }
-          if (!docRow) {
-            return { error: 'Doctor not found.' };
+          if (!docRow || docRow.approval_status !== 'approved') {
+            return { error: 'Doctor not found or currently unavailable for appointments.' };
           }
           if (docRow.is_available === false) {
             return { error: `${docRow.name} is currently on leave and not accepting bookings.` };
@@ -933,13 +1071,17 @@ Deno.serve(async (req: Request) => {
 
           const { data: docRow, error: docErr } = await supabase
             .from('users')
-            .select('id, name, department, available_timings, is_available')
+            .select('id, name, department, available_timings, is_available, approval_status')
             .eq('id', doctorId)
             .eq('role', 'doctor')
             .maybeSingle();
 
           if (docErr || !docRow) {
             return { error: docErr?.message || 'Doctor not found.' };
+          }
+
+          if (docRow.approval_status !== 'approved') {
+            return { error: 'Doctor is currently unavailable for appointments.' };
           }
 
           if (docRow.is_available === false) {
@@ -1276,13 +1418,18 @@ Deno.serve(async (req: Request) => {
 
           const { data: docRow, error: docErr } = await supabase
             .from('users')
-            .select('id, name, department, available_timings, is_available')
+            .select('id, name, department, available_timings, is_available, approval_status')
             .eq('id', tokenRow.doctor_id)
             .eq('role', 'doctor')
             .maybeSingle();
 
           if (docErr || !docRow) {
             return { error: docErr?.message || 'Doctor not found.' };
+          }
+          if (docRow.approval_status !== 'approved') {
+            return {
+              error: 'Doctor is currently unavailable. Please contact the hospital.',
+            };
           }
           if (docRow.is_available === false) {
             return {
@@ -1375,16 +1522,20 @@ Deno.serve(async (req: Request) => {
           const symptoms = String(args.symptoms || '').trim();
           const suggested = String(args.suggested_department || '').trim();
           const combinedText = `${symptoms} ${lastUserMsg}`.trim();
-          const matched = matchSymptomDepartment(combinedText, suggested);
+          const isSelfHarm = SELF_HARM_PATTERN.test(combinedText);
+          const matched = matchSymptomDepartment(combinedText, suggested, activeDepartments);
           const isEmergency =
-            Boolean(args.is_emergency) || EMERGENCY_PATTERN.test(combinedText);
+            !isSelfHarm &&
+            (Boolean(args.is_emergency) || EMERGENCY_PATTERN.test(combinedText));
 
-          // Check real Supabase available doctor registration for primary & fallback departments
+          // Check real Supabase available + approved doctor registration for primary & fallback departments
           const { data: registeredDocRows, error: docLookupErr } = await supabase
             .from('users')
             .select('department')
             .eq('role', 'doctor')
-            .eq('is_available', true);
+            .eq('approval_status', 'approved')
+            .eq('is_available', true)
+            .in('department', activeDepartments);
 
           if (docLookupErr) {
             console.error('[queue-agent] suggest_department doctor lookup error:', docLookupErr);
@@ -1396,29 +1547,38 @@ Deno.serve(async (req: Request) => {
           const hasRegisteredDoctors = availableDepts.includes(matched.department);
 
           let nextBestDepartment: string | null = null;
-          if (!hasRegisteredDoctors && availableDepts.length > 0) {
-            if (
+          if (!hasRegisteredDoctors) {
+            if (availableDepts.includes('General Medicine')) {
+              nextBestDepartment = 'General Medicine';
+            } else if (availableDepts.includes('Family Medicine')) {
+              nextBestDepartment = 'Family Medicine';
+            } else if (
               matched.secondaryDepartment &&
               availableDepts.includes(matched.secondaryDepartment)
             ) {
               nextBestDepartment = matched.secondaryDepartment;
-            } else if (availableDepts.includes('General Medicine')) {
-              nextBestDepartment = 'General Medicine';
-            } else {
+            } else if (availableDepts.length > 0) {
               nextBestDepartment = availableDepts[0];
+            } else {
+              nextBestDepartment = 'General Medicine';
             }
           }
 
           upsertUiCard({
             type: 'department',
             department: matched.department,
-            reason: matched.reason,
+            reason: isSelfHarm
+              ? 'Please connect with a trusted person, visit the Emergency Department right away, or call Tele-MANAS at 14416. You can view Psychiatry doctors only if you wish.'
+              : matched.reason,
             isEmergency,
+            isSelfHarm,
           });
 
           return {
+            isSelfHarm,
+            selfHarmMessage: isSelfHarm ? SELF_HARM_SAFETY_TEXT : null,
             isEmergency,
-            emergencyMessage: isEmergency ? EMERGENCY_WARNING_TEXT : null,
+            emergencyMessage: isEmergency ? emergencyWarningText : null,
             primaryDepartment: matched.department,
             suggestedDepartment: matched.department,
             secondaryDepartment: matched.secondaryDepartment,
@@ -1426,8 +1586,11 @@ Deno.serve(async (req: Request) => {
             reason: matched.reason,
             hasRegisteredDoctors,
             nextBestDepartment,
+            fallbackSuggestion: 'General Medicine or Family Medicine',
             disclaimer: DISCLAIMER_TEXT,
-            nextQuestion: `Shall I show the ${matched.department} doctors?`,
+            nextQuestion: isSelfHarm
+              ? 'Would you like me to show the Psychiatry doctors only if you feel ready?'
+              : `Shall I show the ${matched.department} doctors?`,
           };
         }
 
@@ -1470,7 +1633,8 @@ Deno.serve(async (req: Request) => {
 
     const lastUserMsg =
       [...sanitizedHistory].reverse().find((m) => m.role === 'user')?.content || '';
-    const emergencyDetected = EMERGENCY_PATTERN.test(lastUserMsg);
+    const selfHarmDetected = SELF_HARM_PATTERN.test(lastUserMsg);
+    const emergencyDetected = !selfHarmDetected && EMERGENCY_PATTERN.test(lastUserMsg);
 
     const todayWeekday = new Date(
       Date.UTC(
@@ -1480,22 +1644,41 @@ Deno.serve(async (req: Request) => {
       )
     ).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
 
-    const systemPrompt = `You are SmartQueue AI Booking Assistant for patients at SmartQueue Hospital.
+    const hospitalFactLines = [
+      `- Name: ${cleanHospitalInfo.name}`,
+      cleanHospitalInfo.tagline ? `- Tagline: ${cleanHospitalInfo.tagline}` : '',
+      cleanHospitalInfo.address ? `- Address: ${cleanHospitalInfo.address}` : '',
+      cleanHospitalInfo.phone ? `- Phone: ${cleanHospitalInfo.phone}` : '',
+      cleanHospitalInfo.emergencyPhone
+        ? `- Emergency Phone: ${cleanHospitalInfo.emergencyPhone}`
+        : '',
+      cleanHospitalInfo.opdTimings ? `- OPD Timings: ${cleanHospitalInfo.opdTimings}` : '',
+      cleanHospitalInfo.email ? `- Email: ${cleanHospitalInfo.email}` : '',
+      cleanHospitalInfo.website ? `- Website: ${cleanHospitalInfo.website}` : '',
+      cleanHospitalInfo.mapsUrl ? `- Directions Link: ${cleanHospitalInfo.mapsUrl}` : '',
+    ].filter(Boolean);
+
+    const systemPrompt = `You are ${cleanHospitalInfo.shortName} Assistant for patients at ${cleanHospitalInfo.name}.
 Patient: ${profileRow.name}
 Today's local date: ${clientToday} (${todayWeekday}). Booking window: ${clientToday} to ${maxBookingDate}.
+Available departments (${activeDepartments.length} departments) at ${cleanHospitalInfo.name}: ${activeDepartments.join(', ')}.
+
+HOSPITAL INFORMATION (verified configured details only):
+${hospitalFactLines.join('\n')}
 
 RULES:
 - Never use markdown, tables, asterisks, bullet symbols or headings. Reply in short plain text. When you list doctors, dates or tokens, the app shows them as cards, so write only one short intro line (for example: Here are the cardiology doctors. Please select one) and do NOT repeat the details in text.
 - Reply in the SAME language the patient uses (English or Tanglish), short and friendly.
 - Show ALL times in 12-hour AM/PM format (e.g., "9:00 AM - 1:00 PM", "2:30 PM").
-- NEVER invent doctors, qualifications, timings, dates, token numbers, or queue counts. Use tool outputs only. If a tool returns empty (or hasRegisteredDoctors is false), say so honestly and offer the next best department from nextBestDepartment or availableDepartmentsWithDoctors.
-- SYMPTOMS & DISEASES: When the patient mentions any symptom, pain, or condition (e.g., chest pain, stomach pain, knee pain, skin rash, sugar, BP, fever), ALWAYS call suggest_department first. Answer in 2 or 3 short plain sentences: state the primary department name, the one-line reason, the disclaimer "This is not a medical diagnosis, the doctor will examine you", and ask "Shall I show the <department> doctors?". If the patient says yes, call list_doctors for that department.
-- EMERGENCY SYMPTOMS: If isEmergency is true (chest pain, breathing trouble, heavy bleeding, unconsciousness, stroke signs like face drooping/sudden weakness/slurred speech, or severe injuries), FIRST say clearly: "${EMERGENCY_WARNING_TEXT}" THEN still give the primary department (e.g. Cardiology for chest pain), the reason, the disclaimer, and ask "Shall I show the <department> doctors?".
-- NEVER diagnose illnesses, never name medicines or treatments, and never say the patient has a particular disease.
+- HOSPITAL DETAILS: If asked about the hospital's address, phone number, emergency number, OPD timings, email, website, or directions, answer ONLY from the verified Hospital Information listed above. If a detail is not listed above, reply exactly: "Please contact the hospital reception." Never invent hospital details.
+- NEVER invent doctors, qualifications, timings, dates, token numbers, consultation fees, or queue counts. Use tool outputs only. If a department has no registered doctors (hasRegisteredDoctors is false or doctors is empty), say so honestly and offer General Medicine or Family Medicine as the next option.
+- SYMPTOMS & CONDITIONS: When the patient mentions any symptom, pain, or health concern, ALWAYS call suggest_department first. Use only the exact ${activeDepartments.length} departments listed above. Never diagnose and never name a disease the patient might have or suggest medicines. Always include "This is not a medical diagnosis." and ask "Shall I show the <department> doctors?". If the patient says yes, call list_doctors for that exact department string.
+- MENTAL HEALTH SAFETY: If isSelfHarm is true or the patient mentions self-harm or suicidal thoughts, DO NOT treat it as a normal booking request. Reply with a caring short message, tell them to contact a trusted person and the Emergency Department right away, and to call the Tele-MANAS helpline 14416 in India; then offer to help book Psychiatry only if they want. NEVER give any advice about methods.
+- EMERGENCY SYMPTOMS: If isEmergency is true (chest pain, breathing trouble, heavy bleeding, unconsciousness, stroke signs like face drooping/sudden weakness/slurred speech), FIRST say clearly: "${emergencyWarningText}" THEN still give the primary department, the one-line reason, "This is not a medical diagnosis.", and ask "Shall I show the <department> doctors?".
 - BEFORE calling book_token, reschedule_token, or cancel_token, show a short plain confirmation line (doctor, department, appointment date) and ask the patient to tap the Confirm button. Mutations only execute when confirmed=true from the Confirm button. Doctors with is_available = false are on leave and cannot be booked or rescheduled onto.
-- Reject requests unrelated to SmartQueue hospital appointments, doctors, or queue tokens politely.
+- SINGLE HOSPITAL ONLY: This assistant serves ${cleanHospitalInfo.name} only. If a patient asks for other or nearby hospitals, retired departments like Ophthalmology, or requests unrelated to ${cleanHospitalInfo.name} appointments, politely say you can only help with booking tokens, active departments, doctors, dates, and queue status at ${cleanHospitalInfo.name}.
 - Relative dates from today (${clientToday}): "today"/"inaikku" = ${clientToday}, "tomorrow"/"naalaikku" = ${addDaysYMD(clientToday, 1)}.
-${emergencyDetected ? `\nEMERGENCY ALERT: The latest message mentions urgent/emergency symptoms. Call suggest_department right now, start your reply with "${EMERGENCY_WARNING_TEXT}", and then provide the department, reason, disclaimer, and offer to show the doctors.` : ''}`;
+${selfHarmDetected ? `\nMENTAL HEALTH CRISIS ALERT: Respond with care right away using: "${SELF_HARM_SAFETY_TEXT}" Do NOT give any advice about methods.` : ''}${emergencyDetected ? `\nEMERGENCY ALERT: The latest message mentions urgent/emergency symptoms. Call suggest_department right now, start your reply with "${emergencyWarningText}", and then provide the department, reason, "This is not a medical diagnosis.", and offer to show the doctors.` : ''}`;
 
     const llmMessages: Array<Record<string, unknown>> = [
       { role: 'system', content: systemPrompt },
